@@ -73,13 +73,21 @@
     }
 
     function cleanName(str, fallback = 'archivo') {
-        return String(str || fallback).replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110) || fallback;
+        const cleaned = String(str || fallback).replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+        return Array.from(cleaned).slice(0, 95).join('').trim() || fallback;
+    }
+
+    // Extrae la primera URL válida si el usuario pega texto compartido desde la app de TikTok/IG
+    function extractUrl(raw) {
+        const text = String(raw || '').trim();
+        const m = text.match(/https?:\/\/[^\s"'<>]+/i);
+        return m ? m[0] : text;
     }
 
     function detectSource(url) {
-        if (/spotify\.com/i.test(url)) return 'spotify';
         if (/tiktok\.com/i.test(url)) return 'tiktok';
         if (/instagram\.com|instagr\.am/i.test(url)) return 'instagram';
+        if (/spotify\.com/i.test(url)) return 'spotify';
         if (/deezer\.(com|page\.link)|dzr\.page/i.test(url)) return 'deezer';
         if (/music\.apple\.com/i.test(url)) return 'applemusic';
         if (/youtu\.?be|youtube\.com/i.test(url)) return 'youtube';
@@ -219,7 +227,7 @@
         }
 
         const author = cleanName(r.autor || src, src);
-        const shortTitle = cleanName(r.titulo || 'post', 'post').slice(0, 65);
+        const shortTitle = Array.from(cleanName(r.titulo || 'post', 'post')).slice(0, 60).join('').trim() || 'post';
         const base = `${author} - ${shortTitle}`;
 
         const files = r.medios.map((m, idx) => {
@@ -260,7 +268,9 @@
 
     // ---------- Pestaña 2: TikTok & Instagram ----------
     async function doSocial() {
-        const url = $('cbSocialUrl').value.trim();
+        const rawInput = $('cbSocialUrl').value.trim();
+        const url = extractUrl(rawInput);
+        if (url && url !== rawInput) $('cbSocialUrl').value = url;
         if (!url) {
             showToast('Pega primero un enlace de TikTok o Instagram', 'info');
             return;
@@ -403,7 +413,9 @@
 
     // ---------- Pestaña 4: YouTube / Deezer / Apple Music por enlace ----------
     async function doUrl() {
-        const url = $('cbUrl').value.trim();
+        const rawInput = $('cbUrl').value.trim();
+        const url = extractUrl(rawInput);
+        if (url && url !== rawInput) $('cbUrl').value = url;
         if (!url) {
             showToast('Pega un enlace para convertir', 'info');
             return;

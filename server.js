@@ -69,12 +69,17 @@ process.on('unhandledRejection', (reason) => {
 });
 
 // ================== Cliente HTTP con pool controlado ==================
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 32, timeout: 60000 });
 const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 32, timeout: 60000 });
 const httpClient = axios.create({
     httpAgent,
     httpsAgent,
-    timeout: 60000
+    timeout: 60000,
+    headers: {
+        'User-Agent': BROWSER_UA,
+        'Accept': '*/*'
+    }
 });
 
 // ================== Semáforos anti-saturación (CPU / RAM / Rate-limit) ==================
@@ -870,6 +875,21 @@ app.get(/^\/api\/xs\/(.+)$/, async (req, res) => {
 });
 
 // Streaming seguro de archivos de descarga con cierre limpio si el cliente cancela
+function mimeFromFilename(filename, upstreamType) {
+    const clean = String(upstreamType || '').toLowerCase();
+    if (clean && clean !== 'application/octet-stream' && clean !== 'binary/octet-stream') {
+        return upstreamType;
+    }
+    const ext = path.extname(filename).toLowerCase();
+    if (ext === '.mp4') return 'video/mp4';
+    if (ext === '.mp3') return 'audio/mpeg';
+    if (ext === '.m4a') return 'audio/mp4';
+    if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+    if (ext === '.png') return 'image/png';
+    if (ext === '.webp') return 'image/webp';
+    return 'application/octet-stream';
+}
+
 app.get('/api/xs-file', async (req, res) => {
     const { url, name } = req.query;
     let parsed;
@@ -877,8 +897,8 @@ app.get('/api/xs-file', async (req, res) => {
     if (parsed.origin !== XS_BASE) return res.status(400).send('Origen no permitido');
 
     const controller = new AbortController();
-    req.on('close', () => {
-        if (!res.writableEnded) controller.abort();
+    res.on('close', () => {
+        if (!res.writableFinished) controller.abort();
     });
 
     try {
@@ -886,13 +906,24 @@ app.get('/api/xs-file', async (req, res) => {
             responseType: 'stream',
             timeout: 120000,
             maxRedirects: 5,
-            signal: controller.signal
+            signal: controller.signal,
+            headers: {
+                'User-Agent': BROWSER_UA,
+                'Accept': '*/*'
+            },
+            validateStatus: (status) => status >= 200 && status < 300 && status !== 204
         });
 
-        const safe = String(name || 'descarga').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 150) || 'descarga';
-        res.setHeader('Content-Type', r.headers['content-type'] || 'application/octet-stream');
-        if (r.headers['content-length']) res.setHeader('Content-Length', r.headers['content-length']);
-        res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`);
+        // Cortar por puntos de código Unicode completos (evita romper emojis y URIError)
+        const rawChars = Array.from(String(name || 'descarga').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim());
+        const safe = rawChars.slice(0, 140).join('').trim() || 'descarga';
+        const asciiFallback = safe.replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '').trim() || `download${path.extname(safe) || '.bin'}`;
+
+        res.setHeader('Content-Type', mimeFromFilename(safe, r.headers['content-type']));
+        if (r.headers['content-length'] && r.headers['content-length'] !== '0') {
+            res.setHeader('Content-Length', r.headers['content-length']);
+        }
+        res.setHeader('Content-Disposition', `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(safe)}`);
 
         pipeline(r.data, res, (err) => {
             if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE' && err.name !== 'CanceledError') {
@@ -931,8 +962,8 @@ app.get('/api/xs-thumb', async (req, res) => {
     }
 
     const controller = new AbortController();
-    req.on('close', () => {
-        if (!res.writableEnded) controller.abort();
+    res.on('close', () => {
+        if (!res.writableFinished) controller.abort();
     });
 
     try {
