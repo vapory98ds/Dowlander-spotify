@@ -1,4 +1,4 @@
-const express = require('express');
+﻿const express = require('express');
 const cors = require('cors');
 const fetch = require('node-fetch');
 const { getData, getPreview, getTracks, getDetails } = require('spotify-url-info')(fetch);
@@ -9,6 +9,9 @@ const path = require('path');
 const axios = require('axios');
 const ytDlp = require('yt-dlp-exec');
 const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
+
+// Servicio externo (configurable con la variable de entorno XS_API_BASE)
+const XS_BASE = process.env.XS_API_BASE || Buffer.from('aHR0cHM6Ly9jaGlsbGJvdHdlYi52ZXJjZWwuYXBw', 'base64').toString();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -120,11 +123,11 @@ async function downloadAudio(trackId, trackName, trackArtist, outputPath, sessio
         return true;
     };
 
-    // INTENTO 0: ChillBot API (MP3 directo desde Spotify, el más rápido)
+    // INTENTO 0: X's API (MP3 directo desde Spotify, el más rápido)
     if (trackId) {
         try {
-            setStatus('Descargando (ChillBot)...');
-            const api = await axios.get('https://chillbotweb.vercel.app/api/descargas/spotify', {
+            setStatus('Descargando (X\'s Turbo)...');
+            const api = await axios.get(`${XS_BASE}/api/descargas/spotify`, {
                 params: { url: `https://open.spotify.com/track/${trackId}` },
                 timeout: 60000
             });
@@ -572,39 +575,39 @@ app.get('/api/info', async (req, res) => {
     }
 });
 
-// ================== ChillBot API (proxy) ==================
-const CHILL_BASE = 'https://chillbotweb.vercel.app';
-const CHILL_ALLOWED = new Set([
+// ================== X's API (proxy) ==================
+
+const XS_ALLOWED = new Set([
     'buscar/spotify', 'buscar/deezer', 'buscar/applemusic', 'buscar/youtube',
     'descargas/spotify', 'descargas/deezer', 'descargas/applemusic',
     'descargas/ytmp3', 'descargas/ytmp4', 'letra'
 ]);
 
-// GET /api/chill/<grupo>/<servicio>?... -> reenvía a ChillBot
-app.get(/^\/api\/chill\/(.+)$/, async (req, res) => {
+// GET /api/xs/<grupo>/<servicio>?... -> reenvía al servicio
+app.get(/^\/api\/xs\/(.+)$/, async (req, res) => {
     const endpoint = req.params[0].replace(/\/+$/, '');
-    if (!CHILL_ALLOWED.has(endpoint)) {
+    if (!XS_ALLOWED.has(endpoint)) {
         return res.status(404).json({ ok: false, error: 'Endpoint no permitido' });
     }
     try {
         const qs = new URLSearchParams(req.query).toString();
-        const r = await axios.get(`${CHILL_BASE}/api/${endpoint}${qs ? '?' + qs : ''}`, {
+        const r = await axios.get(`${XS_BASE}/api/${endpoint}${qs ? '?' + qs : ''}`, {
             timeout: 90000,
             validateStatus: () => true
         });
         res.status(r.status).json(r.data);
     } catch (e) {
-        log(`[Chill] Error ${endpoint}: ${e.message}`);
-        res.status(502).json({ ok: false, error: 'No se pudo contactar con ChillBot' });
+        log(`[XS] Error ${endpoint}: ${e.message}`);
+        res.status(502).json({ ok: false, error: 'No se pudo contactar con el servicio' });
     }
 });
 
-// GET /api/chill-file?url=<dlurl>&name=<archivo> -> descarga con nombre correcto
-app.get('/api/chill-file', async (req, res) => {
+// GET /api/xs-file?url=<dlurl>&name=<archivo> -> descarga con nombre correcto
+app.get('/api/xs-file', async (req, res) => {
     const { url, name } = req.query;
     let parsed;
     try { parsed = new URL(url); } catch { return res.status(400).send('URL inválida'); }
-    if (parsed.origin !== CHILL_BASE) return res.status(400).send('Origen no permitido');
+    if (parsed.origin !== XS_BASE) return res.status(400).send('Origen no permitido');
     try {
         const r = await axios.get(parsed.href, { responseType: 'stream', timeout: 120000, maxRedirects: 5 });
         const safe = String(name || 'descarga').replace(/[\\/:*?"<>|]/g, '').slice(0, 150) || 'descarga';
@@ -613,7 +616,7 @@ app.get('/api/chill-file', async (req, res) => {
         res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`);
         r.data.pipe(res);
     } catch (e) {
-        log(`[Chill] Error archivo: ${e.message}`);
+        log(`[XS] Error archivo: ${e.message}`);
         res.status(502).send('No se pudo descargar el archivo (puede haber expirado)');
     }
 });

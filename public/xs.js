@@ -1,11 +1,11 @@
-// ===== Integración ChillBot API (búsqueda, descargas y letras) =====
+﻿// ===== Integración X's API (búsqueda, descargas y letras) =====
 (() => {
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-    async function chill(endpoint, params) {
+    async function xsApi(endpoint, params) {
         const qs = new URLSearchParams(params).toString();
-        const r = await fetch(`/api/chill/${endpoint}?${qs}`);
+        const r = await fetch(`/api/xs/${endpoint}?${qs}`);
         let data;
         try { data = await r.json(); } catch { throw new Error(`Error ${r.status}`); }
         if (!r.ok || data.ok === false) throw new Error(data.error || data.mensaje || `Error ${r.status}`);
@@ -13,7 +13,7 @@
     }
 
     function fileLink(dlurl, name) {
-        return `/api/chill-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
+        return `/api/xs-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
     }
 
     function triggerDownload(dlurl, name) {
@@ -38,7 +38,7 @@
         const src = detectSource(url);
         if (!src) throw new Error('Enlace no reconocido (Spotify, Deezer, Apple Music o YouTube)');
         const endpoint = src === 'youtube' ? `descargas/${ytFormat}` : `descargas/${src}`;
-        const { resultado: r } = await chill(endpoint, { url });
+        const { resultado: r } = await xsApi(endpoint, { url });
         const base = `${r.artista || r.canal || ''}${(r.artista || r.canal) ? ' - ' : ''}${r.titulo || 'audio'}`;
         const files = [];
         if (r.dlurl) files.push({ label: src === 'youtube' && ytFormat === 'ytmp4' ? `MP4 ${r.calidad || ''}` : 'MP3', dlurl: r.dlurl, name: `${base}.${ytFormat === 'ytmp4' && src === 'youtube' ? 'mp4' : 'mp3'}` });
@@ -69,7 +69,7 @@
         $('cbSearchStatus').textContent = 'Buscando...';
         $('cbResults').innerHTML = '';
         try {
-            const data = await chill(`buscar/${src}`, { q });
+            const data = await xsApi(`buscar/${src}`, { q });
             const items = (data.resultados || []).map(it => normalize(src, it));
             $('cbSearchStatus').textContent = items.length ? `${items.length} resultados` : 'Sin resultados';
             $('cbResults').innerHTML = items.map((it, i) => `
@@ -141,7 +141,7 @@
         $('cbLyricsStatus').textContent = 'Buscando letra...';
         $('cbLyrics').classList.add('hidden');
         try {
-            const { resultado: r } = await chill('letra', { q });
+            const { resultado: r } = await xsApi('letra', { q });
             if (!r) throw new Error('No se encontró la letra');
             $('cbLyricsStatus').textContent = '';
             $('cbLyrics').innerHTML = `

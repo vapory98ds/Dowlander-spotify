@@ -1,4 +1,4 @@
-:root {
+﻿:root {
     /* Spotify Dark Premium Theme */
     --bg-base: #050505;
     --bg-surface: rgba(24, 24, 24, 0.4);
@@ -1273,7 +1273,7 @@ input[type="url"]::placeholder {
 }
 
 
-/* ===== ChillBot: pestañas y resultados ===== */
+/* ===== X's: pestañas y resultados ===== */
 .tabs { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 0 auto 24px; max-width: 700px; }
 .tab { background: var(--bg-surface); border: var(--glass-border); color: var(--text-secondary); padding: 10px 18px; border-radius: 999px; cursor: pointer; font-size: 14px; font-weight: 500; transition: all .2s; }
 .tab:hover { color: var(--text-primary); background: var(--bg-surface-hover); }
