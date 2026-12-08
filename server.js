@@ -141,7 +141,8 @@ async function downloadAudio(trackId, trackName, trackArtist, outputPath, sessio
                 w.on('error', reject);
                 file.data.on('error', reject);
             });
-            if (await acceptFile('CB')) return outputPath;
+            // Fuente verificada (canción completa): validar solo por tamaño, sin ffprobe
+            if (fs.existsSync(outputPath) && fs.statSync(outputPath).size > 1000000) return outputPath;
         } catch (e) {
             log(`[CB Skip] ${e.message.substring(0, 80)}`);
             try { if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath); } catch(_) {}
@@ -276,7 +277,7 @@ app.get('/api/track-progress/:sessionId', (req, res) => {
             const msg = session.dynamicStatus || 'Descargando...';
             res.write(`data: ${JSON.stringify({ status: 'downloading', message: msg })}\n\n`);
         }
-    }, 1500);
+    }, 400);
 
     req.on('close', () => clearInterval(interval));
 });
@@ -389,7 +390,7 @@ async function processAlbum(sessionId) {
     });
 
     // TURBO: 3 descargas simultáneas (Límite conservador para álbumes en Render)
-    await downloadParallel(tasks, 3, (idx, success, errMsg) => {
+    await downloadParallel(tasks, parseInt(process.env.ALBUM_CONCURRENCY || '6', 10), (idx, success, errMsg) => {
         session.completed++;
         session.progress.push({
             index: idx,
@@ -405,7 +406,7 @@ async function processAlbum(sessionId) {
         const zipPath = path.join(TEMP_DIR, `${sessionId}_${folderName}.zip`);
         await new Promise((resolve, reject) => {
             const output = fs.createWriteStream(zipPath);
-            const archive = archiver('zip', { zlib: { level: 1 } }); // Level 1 is much faster than 6
+            const archive = archiver('zip', { store: true }); // MP3 ya está comprimido: sin recompresión
 
             output.on('close', resolve);
             archive.on('error', reject);
