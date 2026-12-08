@@ -3,211 +3,313 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Spotify Premium Downloader</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <title>X's Studio · Spotify, TikTok, Instagram & Music Downloader</title>
     <link rel="stylesheet" href="style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;700;900&display=swap" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
 </head>
 
-<body>
-    <!-- Partículas animadas de fondo -->
+<body data-theme="spotify">
+    <!-- Malla y luces ambientales reactivas al tema -->
+    <div class="bg-grid"></div>
     <div class="particles" id="particles"></div>
     <div class="ambient-glow glow-1"></div>
     <div class="ambient-glow glow-2"></div>
     <div class="ambient-glow glow-3"></div>
 
-    <!-- Perfil de GitHub Mejorado -->
-    <a href="https://github.com/vapory98ds" target="_blank" class="github-profile-float">
-        <div class="img-wrapper">
-            <img src="https://github.com/vapory98ds.png" alt="Xavi Sontay">
-            <div class="pulse-ring"></div>
+    <!-- Barra superior: Perfil + Estado en vivo -->
+    <div class="top-bar">
+        <a href="https://github.com/vapory98ds" target="_blank" rel="noopener" class="github-profile-float">
+            <div class="img-wrapper">
+                <img src="https://github.com/vapory98ds.png" alt="Xavi Sontay">
+                <div class="pulse-ring"></div>
+            </div>
+            <div class="github-info-float">
+                <span class="created-by">CREADO POR</span>
+                <span class="github-name-float">Xavi Sontay</span>
+            </div>
+            <i class="fab fa-github github-icon"></i>
+        </a>
+
+        <div class="live-pill" title="Motor X's Turbo activo y protegido">
+            <span class="live-dot"></span>
+            <span class="live-text">X's TURBO · ONLINE</span>
         </div>
-        <div class="github-info-float">
-            <span class="created-by">CREADO POR</span>
-            <span class="github-name-float">Xavi Sontay</span>
-        </div>
-        <i class="fab fa-github github-icon"></i>
-    </a>
+    </div>
 
     <div class="main-container">
-        <!-- Header con animación de entrada -->
+        <!-- Header dinámico con ecualizador vivo -->
         <header class="app-header">
-            <div class="logo-wrapper">
-                <i class="fab fa-spotify spotify-icon"></i>
+            <div class="hero-logo-cluster">
+                <div class="logo-orbit"></div>
+                <div class="logo-wrapper" id="heroLogoWrapper">
+                    <i id="heroIcon" class="fab fa-spotify spotify-icon"></i>
+                </div>
+                <div class="live-eq" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span><span></span>
+                </div>
             </div>
-            <h1 class="main-title">Spotify <span class="text-gradient">Downloader</span></h1>
-            <p class="subtitle">Descarga música en máxima calidad al instante.</p>
+
+            <h1 class="main-title">
+                <span id="heroTitleMain">Spotify</span> <span class="text-gradient" id="heroTitleAccent">Downloader</span>
+            </h1>
+            <p class="subtitle" id="heroSubtitle">Descarga canciones, álbumes completos y playlists en máxima calidad al instante.</p>
         </header>
 
-        <!-- Pestañas -->
-        <nav class="tabs">
-            <button class="tab active" data-tab="tab-spotify"><i class="fab fa-spotify"></i> Spotify</button>
-            <button class="tab" data-tab="tab-buscar"><i class="fas fa-search"></i> Buscar</button>
-            <button class="tab" data-tab="tab-enlace"><i class="fas fa-link"></i> Otros enlaces</button>
-            <button class="tab" data-tab="tab-letras"><i class="fas fa-align-left"></i> Letras</button>
+        <!-- Navegación de 5 pestañas reactivas -->
+        <nav class="tabs" role="tablist" aria-label="Secciones de descarga">
+            <button class="tab active" data-tab="tab-spotify" data-theme="spotify">
+                <i class="fab fa-spotify"></i><span>Spotify</span>
+            </button>
+            <button class="tab" data-tab="tab-social" data-theme="social">
+                <i class="fab fa-tiktok"></i><span>TikTok · IG</span>
+            </button>
+            <button class="tab" data-tab="tab-buscar" data-theme="search">
+                <i class="fas fa-compass"></i><span>Explorar</span>
+            </button>
+            <button class="tab" data-tab="tab-enlace" data-theme="links">
+                <i class="fab fa-youtube"></i><span>YouTube · +</span>
+            </button>
+            <button class="tab" data-tab="tab-letras" data-theme="lyrics">
+                <i class="fas fa-microphone-lines"></i><span>Letras</span>
+            </button>
         </nav>
 
-        <!-- ===== Pestaña Buscar ===== -->
+        <!-- ===== PESTAÑA 1: SPOTIFY (Tracks, Álbumes y Playlists) ===== -->
+        <section id="tab-spotify" class="tab-panel">
+            <div class="search-container">
+                <div class="search-pill">
+                    <i class="fab fa-spotify search-icon"></i>
+                    <input type="url" id="urlInput" placeholder="Pega enlace de canción, álbum o playlist de Spotify..." autocomplete="off">
+                    <button type="button" class="btn-paste" data-paste-target="urlInput" title="Pegar del portapapeles">
+                        <i class="fas fa-paste"></i>
+                    </button>
+                    <button onclick="fetchInfo()" id="searchBtn" class="btn-search">
+                        <i class="fas fa-bolt btn-icon"></i> <span>Analizar</span>
+                    </button>
+                </div>
+                <div class="feature-chips">
+                    <span class="chip"><i class="fas fa-music"></i> Canciones Turbo</span>
+                    <span class="chip"><i class="fas fa-compact-disc"></i> Álbumes en ZIP</span>
+                    <span class="chip"><i class="fas fa-list-check"></i> Playlists completas</span>
+                    <span class="chip"><i class="fas fa-tags"></i> Portada + ID3</span>
+                </div>
+            </div>
+
+            <!-- Loader premium -->
+            <div id="loader" class="loader-container hidden">
+                <div class="sound-wave">
+                    <div class="bar"></div>
+                    <div class="bar"></div>
+                    <div class="bar"></div>
+                    <div class="bar"></div>
+                    <div class="bar"></div>
+                </div>
+                <p>Analizando enlace de Spotify...</p>
+            </div>
+
+            <!-- Barra de progreso de descarga -->
+            <div class="external-status-container hidden" id="visualStatusColumn">
+                <div id="visualDownloading" style="display: none;">
+                    <div class="progress-outer">
+                        <img src="barra de estado a lado izquierdo.png" alt="Descargando" id="walkingImage" class="walking-character">
+                        <div class="walking-track">
+                            <div class="walking-fill" id="walkingFill"></div>
+                        </div>
+                    </div>
+                    <span class="percent-label" id="visualPercent">0%</span>
+                </div>
+                <div id="visualFinished" style="display: none;">
+                    <img src="estado finalizado.png" alt="Finalizado" class="finish-img">
+                    <div class="success-text">✅ Descarga finalizada</div>
+                </div>
+            </div>
+
+            <!-- Tarjeta de Resultados Avanzada -->
+            <div id="resultCard" class="result-card hidden">
+                <div class="card-glass-bg"></div>
+
+                <div class="result-layout">
+                    <div class="right-details-column">
+                        <div class="media-header">
+                            <div class="art-container">
+                                <img id="albumArt" src="" alt="Portada">
+                                <div class="art-overlay"><i class="fas fa-music overlay-icon"></i></div>
+                            </div>
+                            <div class="media-details">
+                                <span id="typeBadge" class="media-badge"><i class="fas fa-compact-disc"></i> TRACK</span>
+                                <h2 id="trackTitle" class="media-title">Título de la Canción</h2>
+                                <h3 id="artistName" class="media-artist">Artista</h3>
+                            </div>
+                        </div>
+
+                        <!-- Lista de Canciones Estilizada -->
+                        <div id="trackListContainer" class="tracks-container hidden">
+                            <div class="tracks-header">
+                                <h4><i class="fas fa-list-ul"></i> Lista de Reproducción (<span id="trackCount" class="text-gradient">0</span>)</h4>
+                            </div>
+                            <div class="tracks-scroll-area">
+                                <ul id="trackList" class="track-list-modern"></ul>
+                            </div>
+                        </div>
+
+                        <!-- Controles de Acción -->
+                        <div class="action-controls">
+                            <button id="downloadBtn" class="btn-download" onclick="startDownload()">
+                                <span class="btn-text">Descargar</span>
+                                <i class="fas fa-arrow-down btn-icon-right"></i>
+                            </button>
+                        </div>
+
+                        <!-- Notificación de Estado -->
+                        <div class="status-indicator">
+                            <p id="statusMsg" class="status-msg"></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===== PESTAÑA 2: TIKTOK & INSTAGRAM ===== -->
+        <section id="tab-social" class="tab-panel hidden">
+            <div class="search-container">
+                <div class="search-pill">
+                    <i class="fas fa-photo-film search-icon"></i>
+                    <input type="url" id="cbSocialUrl" placeholder="Pega enlace de TikTok o Instagram (Reel, Post o Carrusel)..." autocomplete="off">
+                    <button type="button" class="btn-paste" data-paste-target="cbSocialUrl" title="Pegar del portapapeles">
+                        <i class="fas fa-paste"></i>
+                    </button>
+                    <button id="cbSocialBtn" class="btn-search">
+                        <i class="fas fa-wand-magic-sparkles btn-icon"></i> <span>Descargar</span>
+                    </button>
+                </div>
+                <div class="feature-chips">
+                    <span class="chip"><i class="fab fa-tiktok"></i> TikTok HD sin marca</span>
+                    <span class="chip"><i class="fab fa-instagram"></i> Reels & Posts IG</span>
+                    <span class="chip"><i class="fas fa-images"></i> Carruseles / Fotos</span>
+                    <span class="chip"><i class="fas fa-headphones"></i> Audio original</span>
+                </div>
+            </div>
+            <div id="cbSocialStatus" class="cb-status"></div>
+            <div id="cbSocialResult"></div>
+        </section>
+
+        <!-- ===== PESTAÑA 3: EXPLORAR / BUSCAR MÚSICA ===== -->
         <section id="tab-buscar" class="tab-panel hidden">
             <div class="search-container">
                 <div class="search-pill">
-                    <select id="cbSource" class="cb-select">
+                    <select id="cbSource" class="cb-select" aria-label="Plataforma de búsqueda">
                         <option value="spotify">Spotify</option>
+                        <option value="youtube">YouTube</option>
                         <option value="deezer">Deezer</option>
                         <option value="applemusic">Apple Music</option>
-                        <option value="youtube">YouTube</option>
                     </select>
-                    <input type="text" id="cbQuery" placeholder="Canción o artista..." autocomplete="off">
-                    <button id="cbSearchBtn" class="btn-search"><i class="fas fa-search btn-icon"></i> Buscar</button>
+                    <input type="text" id="cbQuery" placeholder="Busca cualquier canción, artista o video..." autocomplete="off">
+                    <button id="cbSearchBtn" class="btn-search">
+                        <i class="fas fa-search btn-icon"></i> <span>Buscar</span>
+                    </button>
+                </div>
+                <div class="feature-chips">
+                    <span class="chip"><i class="fas fa-play"></i> Vista previa de audio</span>
+                    <span class="chip"><i class="fas fa-bolt"></i> Descarga directa en 1 clic</span>
+                    <span class="chip"><i class="fas fa-film"></i> MP3 y MP4 en YouTube</span>
                 </div>
             </div>
-            <p id="cbSearchStatus" class="cb-status"></p>
+            <div id="cbSearchStatus" class="cb-status"></div>
             <ul id="cbResults" class="cb-results"></ul>
         </section>
 
-        <!-- ===== Pestaña Otros enlaces ===== -->
+        <!-- ===== PESTAÑA 4: YOUTUBE, DEEZER & APPLE MUSIC POR ENLACE ===== -->
         <section id="tab-enlace" class="tab-panel hidden">
             <div class="search-container">
                 <div class="search-pill">
                     <i class="fas fa-link search-icon"></i>
-                    <input type="url" id="cbUrl" placeholder="Enlace de Deezer, Apple Music o YouTube..." autocomplete="off">
-                    <select id="cbYtFormat" class="cb-select">
-                        <option value="ytmp3">MP3</option>
-                        <option value="ytmp4">MP4</option>
+                    <input type="url" id="cbUrl" placeholder="Pega enlace de YouTube, Deezer o Apple Music..." autocomplete="off">
+                    <button type="button" class="btn-paste" data-paste-target="cbUrl" title="Pegar del portapapeles">
+                        <i class="fas fa-paste"></i>
+                    </button>
+                    <select id="cbYtFormat" class="cb-select" aria-label="Formato YouTube">
+                        <option value="ytmp3">MP3 Audio</option>
+                        <option value="ytmp4">MP4 Video</option>
                     </select>
-                    <button id="cbUrlBtn" class="btn-search"><i class="fas fa-arrow-down btn-icon"></i> Obtener</button>
+                    <button id="cbUrlBtn" class="btn-search">
+                        <i class="fas fa-arrow-down btn-icon"></i> <span>Obtener</span>
+                    </button>
+                </div>
+                <div class="feature-chips">
+                    <span class="chip"><i class="fab fa-youtube"></i> YouTube & Shorts</span>
+                    <span class="chip"><i class="fab fa-deezer"></i> Deezer Tracks</span>
+                    <span class="chip"><i class="fab fa-apple"></i> Apple Music MP3/M4A</span>
                 </div>
             </div>
-            <p id="cbUrlStatus" class="cb-status"></p>
+            <div id="cbUrlStatus" class="cb-status"></div>
             <div id="cbUrlResult"></div>
         </section>
 
-        <!-- ===== Pestaña Letras ===== -->
+        <!-- ===== PESTAÑA 5: LETRAS ===== -->
         <section id="tab-letras" class="tab-panel hidden">
             <div class="search-container">
                 <div class="search-pill">
                     <i class="fas fa-music search-icon"></i>
-                    <input type="text" id="cbLyricsQuery" placeholder="Nombre de la canción (y artista)..." autocomplete="off">
-                    <button id="cbLyricsBtn" class="btn-search"><i class="fas fa-search btn-icon"></i> Buscar</button>
+                    <input type="text" id="cbLyricsQuery" placeholder="Escribe canción y artista (ej. Blinding Lights The Weeknd)..." autocomplete="off">
+                    <button id="cbLyricsBtn" class="btn-search">
+                        <i class="fas fa-search btn-icon"></i> <span>Ver letra</span>
+                    </button>
                 </div>
             </div>
-            <p id="cbLyricsStatus" class="cb-status"></p>
+            <div id="cbLyricsStatus" class="cb-status"></div>
             <div id="cbLyrics" class="cb-lyrics hidden"></div>
         </section>
 
-        <!-- ===== Pestaña Spotify (original) ===== -->
-        <section id="tab-spotify" class="tab-panel">
-        <!-- Barra de búsqueda avanzada -->
-        <div class="search-container">
-            <div class="search-pill">
-                <i class="fas fa-link search-icon"></i>
-                <input type="url" id="urlInput" placeholder="Pega el enlace de Spotify aquí..." autocomplete="off">
-                <button onclick="fetchInfo()" id="searchBtn" class="btn-search">
-                    <i class="fas fa-search btn-icon"></i> Buscar
-                </button>
-            </div>
-        </div>
-
-        <!-- Loader premium -->
-        <div id="loader" class="loader-container hidden">
-            <div class="sound-wave">
-                <div class="bar"></div>
-                <div class="bar"></div>
-                <div class="bar"></div>
-                <div class="bar"></div>
-                <div class="bar"></div>
-            </div>
-            <p>Analizando enlace...</p>
-        </div>
-
-        <!-- Barra de progreso de descarga (solo visible al descargar) -->
-        <div class="external-status-container hidden" id="visualStatusColumn">
-            <!-- Estado 1: Descargando -->
-            <div id="visualDownloading" style="display: none;">
-                <!-- progress-outer: imagen flota encima de la barra -->
-                <div class="progress-outer">
-                    <img src="barra de estado a lado izquierdo.png" alt="Descargando" id="walkingImage" class="walking-character">
-                    <div class="walking-track">
-                        <div class="walking-fill" id="walkingFill"></div>
-                    </div>
-                </div>
-                <span class="percent-label" id="visualPercent">0%</span>
-            </div>
-            <!-- Estado 2: Finalizado -->
-            <div id="visualFinished" style="display: none;">
-                <img src="estado finalizado.png" alt="Finalizado" class="finish-img">
-                <div class="success-text">✅ Descarga finalizada</div>
-            </div>
-        </div>
-
-        <!-- Tarjeta de Resultados Avanzada -->
-        <div id="resultCard" class="result-card hidden">
-            <div class="card-glass-bg"></div>
-
-            <div class="result-layout">
-                <!-- Contenido Principal -->
-                <div class="right-details-column">
-                    <div class="media-header">
-                        <div class="art-container">
-                            <img id="albumArt" src="" alt="Portada">
-                            <div class="art-overlay"><i class="fas fa-music overlay-icon"></i></div>
-                        </div>
-                        <div class="media-details">
-                            <span id="typeBadge" class="media-badge"><i class="fas fa-compact-disc"></i> TRACK</span>
-                            <h2 id="trackTitle" class="media-title">Título de la Canción</h2>
-                            <h3 id="artistName" class="media-artist">Artista</h3>
-                        </div>
-                    </div>
-
-                    <!-- Lista de Canciones Estilizada -->
-                    <div id="trackListContainer" class="tracks-container hidden">
-                        <div class="tracks-header">
-                            <h4><i class="fas fa-list-ul"></i> Lista de Reproducción (<span id="trackCount"
-                                    class="text-gradient">0</span>)</h4>
-                        </div>
-                        <div class="tracks-scroll-area">
-                            <ul id="trackList" class="track-list-modern">
-                                <!-- JS populate -->
-                            </ul>
-                        </div>
-                    </div>
-
-                    <!-- Controles de Acción -->
-                    <div class="action-controls">
-                        <button id="downloadBtn" class="btn-download" onclick="startDownload()">
-                            <span class="btn-text">Descargar</span>
-                            <i class="fas fa-arrow-down btn-icon-right"></i>
-                        </button>
-                    </div>
-
-                    <!-- Notificación de Estado -->
-                    <div class="status-indicator">
-                        <p id="statusMsg" class="status-msg"></p>
-                    </div>
+        <!-- Tarjetas informativas rápidas (dan vida a la portada sin saturar) -->
+        <section class="showcase-strip" aria-label="Ventajas de la plataforma">
+            <div class="showcase-card">
+                <div class="sc-icon"><i class="fas fa-gauge-high"></i></div>
+                <div class="sc-body">
+                    <h3>Motor X's Turbo</h3>
+                    <p>Streaming directo al navegador y descargas paralelas para playlists y álbumes ZIP.</p>
                 </div>
             </div>
-        </div>
+            <div class="showcase-card">
+                <div class="sc-icon"><i class="fas fa-film"></i></div>
+                <div class="sc-body">
+                    <h3>Social Sin Marca</h3>
+                    <p>Baja videos HD de TikTok, Reels, fotos de carruseles y audios originales al instante.</p>
+                </div>
+            </div>
+            <div class="showcase-card">
+                <div class="sc-icon"><i class="fas fa-shield-heart"></i></div>
+                <div class="sc-body">
+                    <h3>Blindado 24/7</h3>
+                    <p>Cola inteligente anti-bloqueos con respaldo multi-fuente automático.</p>
+                </div>
+            </div>
         </section>
     </div>
 
+    <!-- Contenedor de notificaciones Toast -->
+    <div id="xsToastContainer" class="xs-toast-container" aria-live="polite"></div>
+
     <!-- Footer minimalista -->
     <footer class="app-footer">
-        <p>&copy; 2026 Diseñado y desarrollado por <a href="https://github.com/vapory98ds" target="_blank"
-                class="footer-link">Xavi Sontay</a></p>
+        <p>&copy; 2026 Diseñado y desarrollado por <a href="https://github.com/vapory98ds" target="_blank" rel="noopener" class="footer-link">Xavi Sontay</a> · X's Engine</p>
     </footer>
 
     <script src="script.js"></script>
     <script src="xs.js"></script>
     <script>
-        // Generador de partículas pequeñas
+        // Generador de partículas luminosas variadas
         const particlesContainer = document.getElementById('particles');
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < 36; i++) {
             const particle = document.createElement('div');
             particle.classList.add('particle');
-            particle.style.left = Math.random() * 100 + 'vw';
-            particle.style.animationDuration = (Math.random() * 15 + 10) + 's';
-            particle.style.animationDelay = (Math.random() * 5) + 's';
+            const size = (Math.random() * 3.5 + 1.8).toFixed(1);
+            particle.style.width = size + 'px';
+            particle.style.height = size + 'px';
+            particle.style.left = (Math.random() * 100).toFixed(2) + 'vw';
+            particle.style.animationDuration = (Math.random() * 14 + 9).toFixed(1) + 's';
+            particle.style.animationDelay = (Math.random() * 7).toFixed(1) + 's';
             particlesContainer.appendChild(particle);
         }
     </script>
