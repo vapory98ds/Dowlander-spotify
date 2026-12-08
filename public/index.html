@@ -40,6 +40,64 @@
             <p class="subtitle">Descarga música en máxima calidad al instante.</p>
         </header>
 
+        <!-- Pestañas -->
+        <nav class="tabs">
+            <button class="tab active" data-tab="tab-spotify"><i class="fab fa-spotify"></i> Spotify</button>
+            <button class="tab" data-tab="tab-buscar"><i class="fas fa-search"></i> Buscar</button>
+            <button class="tab" data-tab="tab-enlace"><i class="fas fa-link"></i> Otros enlaces</button>
+            <button class="tab" data-tab="tab-letras"><i class="fas fa-align-left"></i> Letras</button>
+        </nav>
+
+        <!-- ===== Pestaña Buscar ===== -->
+        <section id="tab-buscar" class="tab-panel hidden">
+            <div class="search-container">
+                <div class="search-pill">
+                    <select id="cbSource" class="cb-select">
+                        <option value="spotify">Spotify</option>
+                        <option value="deezer">Deezer</option>
+                        <option value="applemusic">Apple Music</option>
+                        <option value="youtube">YouTube</option>
+                    </select>
+                    <input type="text" id="cbQuery" placeholder="Canción o artista..." autocomplete="off">
+                    <button id="cbSearchBtn" class="btn-search"><i class="fas fa-search btn-icon"></i> Buscar</button>
+                </div>
+            </div>
+            <p id="cbSearchStatus" class="cb-status"></p>
+            <ul id="cbResults" class="cb-results"></ul>
+        </section>
+
+        <!-- ===== Pestaña Otros enlaces ===== -->
+        <section id="tab-enlace" class="tab-panel hidden">
+            <div class="search-container">
+                <div class="search-pill">
+                    <i class="fas fa-link search-icon"></i>
+                    <input type="url" id="cbUrl" placeholder="Enlace de Deezer, Apple Music o YouTube..." autocomplete="off">
+                    <select id="cbYtFormat" class="cb-select">
+                        <option value="ytmp3">MP3</option>
+                        <option value="ytmp4">MP4</option>
+                    </select>
+                    <button id="cbUrlBtn" class="btn-search"><i class="fas fa-arrow-down btn-icon"></i> Obtener</button>
+                </div>
+            </div>
+            <p id="cbUrlStatus" class="cb-status"></p>
+            <div id="cbUrlResult"></div>
+        </section>
+
+        <!-- ===== Pestaña Letras ===== -->
+        <section id="tab-letras" class="tab-panel hidden">
+            <div class="search-container">
+                <div class="search-pill">
+                    <i class="fas fa-music search-icon"></i>
+                    <input type="text" id="cbLyricsQuery" placeholder="Nombre de la canción (y artista)..." autocomplete="off">
+                    <button id="cbLyricsBtn" class="btn-search"><i class="fas fa-search btn-icon"></i> Buscar</button>
+                </div>
+            </div>
+            <p id="cbLyricsStatus" class="cb-status"></p>
+            <div id="cbLyrics" class="cb-lyrics hidden"></div>
+        </section>
+
+        <!-- ===== Pestaña Spotify (original) ===== -->
+        <section id="tab-spotify" class="tab-panel">
         <!-- Barra de búsqueda avanzada -->
         <div class="search-container">
             <div class="search-pill">
@@ -130,6 +188,7 @@
                 </div>
             </div>
         </div>
+        </section>
     </div>
 
     <!-- Footer minimalista -->
@@ -139,6 +198,7 @@
     </footer>
 
     <script src="script.js"></script>
+    <script src="chillbot.js"></script>
     <script>
         // Generador de partículas pequeñas
         const particlesContainer = document.getElementById('particles');
