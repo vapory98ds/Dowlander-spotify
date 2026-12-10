@@ -88,8 +88,8 @@
         if (/tiktok\.com/i.test(url)) return 'tiktok';
         if (/instagram\.com|instagr\.am/i.test(url)) return 'instagram';
         if (/spotify\.com/i.test(url)) return 'spotify';
-        if (/deezer\.(com|page\.link)|dzr\.page/i.test(url)) return 'deezer';
-        if (/music\.apple\.com/i.test(url)) return 'applemusic';
+        if (/deezer\.(com|page\.link)|dzr\.page|link\.deezer\.com/i.test(url)) return 'deezer';
+        if (/(music|itunes)\.apple\.com/i.test(url)) return 'applemusic';
         if (/youtu\.?be|youtube\.com/i.test(url)) return 'youtube';
         return null;
     }

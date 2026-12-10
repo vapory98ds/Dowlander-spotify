@@ -12,6 +12,8 @@ const https = require('https');
 const { pipeline } = require('stream');
 const axios = require('axios');
 const ytDlp = require('yt-dlp-exec');
+const ytSearch = require('yt-search');
+const crypto = require('crypto');
 const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
 
 // Servicio externo (configurable con la variable de entorno XS_API_BASE)
@@ -378,6 +380,7 @@ async function downloadAudio(trackId, trackName, trackArtist, outputPath, sessio
 // ================== Sesiones en memoria + recolector automático ==================
 const trackSessions = {};
 const albumSessions = {};
+const localXsFiles = new Map();
 
 // Limpieza inicial de /temp al arrancar y barrido periódico cada 3 min
 async function sweepTempAndSessions(maxAgeMs = SESSION_TTL_MS) {
@@ -399,6 +402,14 @@ async function sweepTempAndSessions(maxAgeMs = SESSION_TTL_MS) {
             await safeUnlink(s.zipPath);
             delete albumSessions[sid];
             log(`[GC] Album session expirada limpiada: ${sid}`);
+        }
+    }
+
+    for (const [token, entry] of localXsFiles.entries()) {
+        if (now - (entry.createdAt || 0) > maxAgeMs) {
+            await safeUnlink(entry.filePath);
+            localXsFiles.delete(token);
+            log(`[GC] Archivo XS local expirado limpiado: ${token}`);
         }
     }
 
@@ -843,6 +854,455 @@ app.get('/api/info', async (req, res) => {
     }
 });
 
+// ================== Reparación local para Deezer y Apple Music ==================
+function formatDurationSec(secs) {
+    const total = Math.max(0, Math.round(Number(secs) || 0));
+    if (!total) return '';
+    const mins = Math.floor(total / 60);
+    const rem = total % 60;
+    return `${mins}:${String(rem).padStart(2, '0')}`;
+}
+
+function parseDurationStr(str) {
+    if (typeof str === 'number') return str;
+    const parts = String(str || '').trim().split(':').map(Number);
+    if (parts.length === 2 && !parts.some(isNaN)) return parts[0] * 60 + parts[1];
+    if (parts.length === 3 && !parts.some(isNaN)) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+}
+
+function normalizeMatchText(str, stripParens = false) {
+    let s = String(str || '').toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (stripParens) {
+        s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+        s = s.replace(/\s+-\s+(single|ep|remaster(ed)?(\s+\d+)?|deluxe.*)$/i, ' ');
+    }
+    return s.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function tokenizeMatchText(str) {
+    return normalizeMatchText(str, true).split(' ').filter(w => w.length >= 2);
+}
+
+function decodeHtmlEntities(str) {
+    return String(str || '')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>');
+}
+
+async function resolveDeezerTrack(rawUrl) {
+    let trackUrl = rawUrl;
+    let match = trackUrl.match(/\/track\/(\d+)/i);
+
+    if (!match) {
+        try {
+            const resp = await httpClient.get(rawUrl, {
+                timeout: 12000,
+                maxRedirects: 6,
+                validateStatus: () => true,
+                headers: { 'User-Agent': BROWSER_UA }
+            });
+            const finalUrl = resp.request?.res?.responseUrl || resp.headers?.location || '';
+            if (finalUrl) trackUrl = finalUrl;
+            match = trackUrl.match(/\/track\/(\d+)/i);
+
+            if (!match && typeof resp.data === 'string') {
+                const ogMatch = resp.data.match(/property=["']og:url["'][^>]+content=["']([^"']+)["']/i)
+                    || resp.data.match(/\/track\/(\d+)/i);
+                if (ogMatch) {
+                    const candidate = ogMatch[1] || ogMatch[0];
+                    match = String(candidate).match(/(\d+)/);
+                }
+            }
+        } catch (e) {
+            log(`[XS-Repair][Deezer] Error siguiendo redirección: ${e.message}`);
+        }
+    }
+
+    if (!match) {
+        throw new Error('Enlace de Deezer inválido. Pega el enlace de una canción (track) de Deezer.');
+    }
+
+    const trackId = match[1];
+    const { data } = await httpClient.get(`https://api.deezer.com/track/${trackId}`, {
+        timeout: 12000,
+        validateStatus: () => true
+    });
+
+    if (!data || data.error || !data.title) {
+        throw new Error('El descargador no encontró esa canción en Deezer.');
+    }
+
+    const durSec = Number(data.duration) || 0;
+    const contributors = Array.isArray(data.contributors)
+        ? data.contributors.map(c => c && c.name).filter(Boolean)
+        : [];
+    const primaryArtist = data.artist?.name || contributors[0] || '';
+
+    return {
+        titulo: data.title,
+        artista: primaryArtist,
+        allArtists: contributors.length ? contributors : [primaryArtist],
+        album: data.album?.title || '',
+        duracionSegundos: durSec,
+        duracion: formatDurationSec(durSec),
+        imagen: data.album?.cover_xl || data.album?.cover_big || data.album?.cover_medium || ''
+    };
+}
+
+async function resolveAppleMusicTrack(rawUrl) {
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        throw new Error('Enlace de Apple Music inválido.');
+    }
+
+    const iParam = parsed.searchParams.get('i');
+    const songMatch = parsed.pathname.match(/\/(?:song|music-video)\/(?:[^/]+\/)?(\d+)/i);
+    const albumMatch = !iParam && !songMatch ? parsed.pathname.match(/\/album\/(?:[^/]+\/)?(\d+)/i) : null;
+    const countryMatch = parsed.pathname.match(/^\/([a-z]{2})\//i);
+    const country = countryMatch ? countryMatch[1].toLowerCase() : 'us';
+
+    const trackId = iParam || (songMatch ? songMatch[1] : null);
+    const lookupId = trackId || (albumMatch ? albumMatch[1] : null);
+
+    if (lookupId) {
+        const countries = country === 'us' ? ['us'] : [country, 'us'];
+        for (const c of countries) {
+            try {
+                const params = trackId
+                    ? { id: lookupId, country: c }
+                    : { id: lookupId, entity: 'song', country: c };
+                const r = await httpClient.get('https://itunes.apple.com/lookup', {
+                    params,
+                    timeout: 12000,
+                    validateStatus: () => true
+                });
+                const results = Array.isArray(r.data?.results) ? r.data.results : [];
+                const songs = results.filter(item => item.wrapperType === 'track' && item.trackName);
+
+                if (trackId && songs[0]) {
+                    const item = songs[0];
+                    const durSec = item.trackTimeMillis ? Math.round(item.trackTimeMillis / 1000) : 0;
+                    return {
+                        titulo: item.trackName,
+                        artista: item.artistName || '',
+                        allArtists: [item.artistName || ''],
+                        album: item.collectionName || '',
+                        duracionSegundos: durSec,
+                        duracion: formatDurationSec(durSec),
+                        imagen: (item.artworkUrl100 || item.artworkUrl60 || '').replace(/\/\d+x\d+bb\./, '/1000x1000bb.')
+                    };
+                }
+
+                // Si pegaron el enlace de un álbum tipo Single (1 pista) sin ?i=
+                if (!trackId && songs.length === 1) {
+                    const item = songs[0];
+                    const durSec = item.trackTimeMillis ? Math.round(item.trackTimeMillis / 1000) : 0;
+                    return {
+                        titulo: item.trackName,
+                        artista: item.artistName || '',
+                        allArtists: [item.artistName || ''],
+                        album: item.collectionName || '',
+                        duracionSegundos: durSec,
+                        duracion: formatDurationSec(durSec),
+                        imagen: (item.artworkUrl100 || item.artworkUrl60 || '').replace(/\/\d+x\d+bb\./, '/1000x1000bb.')
+                    };
+                }
+
+                if (!trackId && songs.length > 1) {
+                    throw new Error('Ese enlace es de un álbum de Apple Music. Selecciona una canción específica y copia su enlace.');
+                }
+            } catch (e) {
+                if (e.message.includes('álbum de Apple Music')) throw e;
+                log(`[XS-Repair][Apple] iTunes lookup error (${c}): ${e.message}`);
+            }
+        }
+    }
+
+    // Respaldo por HTML para enlaces regionales o formatos especiales
+    try {
+        const htmlResp = await httpClient.get(rawUrl, {
+            timeout: 12000,
+            headers: { 'User-Agent': BROWSER_UA },
+            validateStatus: () => true
+        });
+        if (typeof htmlResp.data === 'string' && htmlResp.data.length > 0) {
+            const titleTag = htmlResp.data.match(/<title>([^<]+)<\/title>/i)?.[1] || '';
+            const cleanTitleTag = decodeHtmlEntities(titleTag).replace(/\s*[-–|]\s*Apple\s*Music.*$/i, '').trim();
+            // Formato típico: "Título - Song by Artista" o "Título - Canción de Artista"
+            const parsedTitle = cleanTitleTag.match(/^(.+?)\s+[-–]\s+(?:Song by|Canción de|Música de)\s+(.+)$/i);
+            const ogImgMatch = htmlResp.data.match(/property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+            const durIso = htmlResp.data.match(/property=["']music:song:duration["'][^>]+content=["']PT(?:(\d+)M)?(?:(\d+)S)?["']/i);
+            const durSec = durIso ? ((parseInt(durIso[1] || '0', 10) * 60) + parseInt(durIso[2] || '0', 10)) : 0;
+
+            if (parsedTitle) {
+                return {
+                    titulo: parsedTitle[1].trim(),
+                    artista: parsedTitle[2].trim(),
+                    allArtists: [parsedTitle[2].trim()],
+                    album: '',
+                    duracionSegundos: durSec,
+                    duracion: formatDurationSec(durSec),
+                    imagen: ogImgMatch ? ogImgMatch[1] : ''
+                };
+            }
+        }
+    } catch (e) {
+        log(`[XS-Repair][Apple] HTML fallback error: ${e.message}`);
+    }
+
+    throw new Error('No se encontró esa canción en Apple Music. Asegúrate de pegar el enlace de una canción.');
+}
+
+function pickBestSpotifyMatch(results, meta) {
+    if (!Array.isArray(results) || results.length === 0) return null;
+
+    const targetFull = normalizeMatchText(meta.titulo, false);
+    const targetBase = normalizeMatchText(meta.titulo, true);
+    const targetTitleTokens = tokenizeMatchText(meta.titulo);
+    const artistTokens = tokenizeMatchText((meta.allArtists || [meta.artista]).join(' '));
+    const targetDur = meta.duracionSegundos || 0;
+
+    let best = null;
+    let bestScore = -Infinity;
+
+    for (const cand of results) {
+        if (!cand || !cand.url) continue;
+        const candFull = normalizeMatchText(cand.titulo, false);
+        const candBase = normalizeMatchText(cand.titulo, true);
+        const candArtist = normalizeMatchText(cand.artista, false);
+        const candDur = parseDurationStr(cand.duracion);
+
+        let score = 0;
+        let titleMatched = false;
+
+        if (candFull === targetFull) {
+            score += 60;
+            titleMatched = true;
+        } else if (candBase && targetBase && candBase === targetBase) {
+            score += 45;
+            titleMatched = true;
+        } else if (candBase && targetBase && (candBase.includes(targetBase) || targetBase.includes(candBase))) {
+            score += 30;
+            titleMatched = true;
+        } else if (targetTitleTokens.length > 0) {
+            const hits = targetTitleTokens.filter(t => candBase.includes(t)).length;
+            if (hits / targetTitleTokens.length >= 0.6) {
+                score += Math.round((hits / targetTitleTokens.length) * 28);
+                titleMatched = true;
+            }
+        }
+
+        if (!titleMatched) continue;
+
+        const artistMatched = artistTokens.some(t => candArtist.includes(t));
+        if (!artistMatched) continue;
+        score += 30;
+
+        if (targetDur > 0 && candDur > 0) {
+            const diff = Math.abs(candDur - targetDur);
+            if (diff <= 3) score += 40;
+            else if (diff <= 8) score += 25;
+            else if (diff <= 15) score += 10;
+            else if (diff > 25) score -= 50;
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            best = cand;
+        }
+    }
+
+    return bestScore >= 55 ? best : null;
+}
+
+function pickBestYouTubeMatch(videos, meta) {
+    if (!Array.isArray(videos) || videos.length === 0) return null;
+
+    const titleRawLower = String(meta.titulo || '').toLowerCase();
+    const bannedWords = ['live', 'en vivo', 'cover', 'karaoke', 'slowed', 'reverb', 'nightcore', '8d', 'instrumental', 'tutorial', 'reaction', 'reaccion']
+        .filter(w => !titleRawLower.includes(w));
+
+    const targetBase = normalizeMatchText(meta.titulo, true);
+    const artistTokens = tokenizeMatchText(meta.artista);
+    const targetDur = meta.duracionSegundos || 0;
+
+    let best = null;
+    let bestScore = -Infinity;
+
+    for (const v of videos.slice(0, 8)) {
+        if (!v || !v.url || (v.seconds && v.seconds < 45)) continue;
+        const vt = normalizeMatchText(v.title, false);
+        const va = normalizeMatchText(v.author?.name || '', false);
+
+        let score = 0;
+        if (targetBase && vt.includes(targetBase)) score += 40;
+        if (artistTokens.some(t => vt.includes(t) || va.includes(t))) score += 25;
+        if (/\b(official\s+audio|audio\s+oficial|topic|lyrics|letra)\b/i.test(v.title) || /\s-\sTopic$/i.test(v.author?.name || '')) {
+            score += 15;
+        }
+        if (bannedWords.some(w => vt.includes(w))) score -= 45;
+
+        if (targetDur > 0 && v.seconds > 0) {
+            const diff = Math.abs(v.seconds - targetDur);
+            if (diff <= 4) score += 35;
+            else if (diff <= 12) score += 20;
+            else if (diff <= 25) score += 5;
+            else if (diff > 45) score -= 40;
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            best = v;
+        }
+    }
+
+    return bestScore >= 20 ? best : (videos.find(v => v && v.url && (!v.seconds || v.seconds >= 45)) || null);
+}
+
+async function resolveExternalAudioUrl(meta) {
+    const cleanTitle = String(meta.titulo || '').replace(/\s*\([^)]*feat\.?[^)]*\)/gi, '').trim() || meta.titulo;
+    const query = `${meta.artista} ${cleanTitle}`.trim();
+
+    // Estrategia 1: Buscar pista equivalente en Spotify y usar descargas/spotify
+    try {
+        const spSearch = await httpClient.get(`${XS_BASE}/api/buscar/spotify`, {
+            params: { q: query },
+            timeout: 15000,
+            validateStatus: () => true
+        });
+        const bestMatch = pickBestSpotifyMatch(spSearch.data?.resultados, meta);
+        if (bestMatch) {
+            for (let attempt = 1; attempt <= 2; attempt++) {
+                const spDl = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
+                    params: { url: bestMatch.url },
+                    timeout: 30000,
+                    validateStatus: () => true
+                });
+                if (spDl.status === 429 && attempt === 1) {
+                    await sleep(2500);
+                    continue;
+                }
+                const dlurl = spDl.data?.resultado?.dlurl;
+                if (spDl.status === 200 && dlurl) {
+                    log(`[XS-Repair] Resuelto vía Spotify (${bestMatch.titulo} - ${bestMatch.artista})`);
+                    return { dlurl };
+                }
+                break;
+            }
+        }
+    } catch (e) {
+        log(`[XS-Repair] Spotify fallback error: ${e.message}`);
+    }
+
+    // Estrategia 2: Buscar en YouTube con yt-search y obtener MP3 en descargas/ytmp3
+    try {
+        const ytRes = await ytSearch(`${meta.artista} - ${cleanTitle} official audio`);
+        const bestVideo = pickBestYouTubeMatch(ytRes?.videos, meta);
+        if (bestVideo) {
+            const ytDl = await httpClient.get(`${XS_BASE}/api/descargas/ytmp3`, {
+                params: { url: bestVideo.url },
+                timeout: 35000,
+                validateStatus: () => true
+            });
+            const dlurl = ytDl.data?.resultado?.dlurl;
+            if (ytDl.status === 200 && dlurl) {
+                log(`[XS-Repair] Resuelto vía YouTube (${bestVideo.title})`);
+                return {
+                    dlurl,
+                    vence_en_minutos: ytDl.data.resultado.vence_en_minutos
+                };
+            }
+        }
+    } catch (e) {
+        log(`[XS-Repair] YT-Search fallback error: ${e.message}`);
+    }
+
+    return null;
+}
+
+async function resolveLocalAudioFallback(meta) {
+    const token = 'xs_' + Date.now().toString(36) + '_' + crypto.randomBytes(5).toString('hex');
+    const tempFile = path.join(TEMP_DIR, `${token}.mp3`);
+
+    const [, cover] = await Promise.all([
+        downloadAudio(null, meta.titulo, meta.artista || 'Unknown', tempFile),
+        downloadImage(meta.imagen)
+    ]);
+
+    try {
+        const tags = { title: meta.titulo, artist: meta.artista || 'Unknown' };
+        if (meta.album) tags.album = meta.album;
+        if (cover) tags.APIC = cover;
+        await NodeID3.Promise.write(tags, tempFile);
+    } catch (tagErr) {
+        log(`[XS-Repair] Aviso ID3 no crítico: ${tagErr.message}`);
+    }
+
+    localXsFiles.set(token, { filePath: tempFile, createdAt: Date.now() });
+    log(`[XS-Repair] Resuelto vía motor local (${token})`);
+    return { dlurl: `local://${token}` };
+}
+
+async function handleDeezerOrAppleDownload(endpoint, rawUrl) {
+    const cleanUrl = String(rawUrl || '').trim();
+    if (!cleanUrl) {
+        return { status: 400, data: { ok: false, error: 'Falta el enlace de la canción' } };
+    }
+
+    // Intentar primero el proveedor upstream por si vuelve a responder en el futuro
+    try {
+        const upstream = await httpClient.get(`${XS_BASE}/api/${endpoint}`, {
+            params: { url: cleanUrl },
+            timeout: 10000,
+            validateStatus: () => true
+        });
+        if (upstream.status === 200 && upstream.data?.ok && (upstream.data?.resultado?.dlurl || upstream.data?.resultado?.m4a)) {
+            if (upstream.data.resultado && typeof upstream.data.resultado === 'object') {
+                delete upstream.data.resultado.fuente;
+            }
+            return { status: 200, data: upstream.data };
+        }
+    } catch (e) {
+        log(`[XS-Repair] Upstream ${endpoint} omitido: ${e.message}`);
+    }
+
+    try {
+        const meta = endpoint === 'descargas/deezer'
+            ? await resolveDeezerTrack(cleanUrl)
+            : await resolveAppleMusicTrack(cleanUrl);
+
+        let audio = await resolveExternalAudioUrl(meta);
+        if (!audio) {
+            audio = await resolveLocalAudioFallback(meta);
+        }
+
+        const resultado = {
+            tipo: 'cancion',
+            titulo: meta.titulo,
+            artista: meta.artista,
+            album: meta.album,
+            duracion: meta.duracion,
+            imagen: meta.imagen,
+            dlurl: audio.dlurl
+        };
+        if (audio.vence_en_minutos) {
+            resultado.vence_en_minutos = audio.vence_en_minutos;
+        }
+
+        return { status: 200, data: { ok: true, resultado } };
+    } catch (e) {
+        log(`[XS-Repair] Error en ${endpoint}: ${e.message}`);
+        return { status: 404, data: { ok: false, error: e.message || 'No se encontró esa canción' } };
+    }
+}
+
 // ================== X's API (proxy blindado) ==================
 const XS_ALLOWED = new Set([
     'buscar/spotify', 'buscar/deezer', 'buscar/applemusic', 'buscar/youtube',
@@ -856,6 +1316,10 @@ app.get(/^\/api\/xs\/(.+)$/, async (req, res) => {
     const endpoint = req.params[0].replace(/\/+$/, '');
     if (!XS_ALLOWED.has(endpoint)) {
         return res.status(404).json({ ok: false, error: 'Endpoint no permitido' });
+    }
+    if (endpoint === 'descargas/deezer' || endpoint === 'descargas/applemusic') {
+        const result = await handleDeezerOrAppleDownload(endpoint, req.query.url);
+        return res.status(result.status).json(result.data);
     }
     try {
         const qs = new URLSearchParams(req.query).toString();
@@ -894,6 +1358,30 @@ app.get('/api/xs-file', async (req, res) => {
     const { url, name } = req.query;
     let parsed;
     try { parsed = new URL(url); } catch { return res.status(400).send('URL inválida'); }
+
+    // Cortar por puntos de código Unicode completos (evita romper emojis y URIError)
+    const rawChars = Array.from(String(name || 'descarga').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim());
+    const safe = rawChars.slice(0, 140).join('').trim() || 'descarga';
+    const asciiFallback = safe.replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '').trim() || `download${path.extname(safe) || '.bin'}`;
+
+    if (parsed.protocol === 'local:') {
+        const token = parsed.hostname || parsed.pathname.replace(/^\/+/, '');
+        const entry = localXsFiles.get(token);
+        if (!entry || !entry.filePath || !fs.existsSync(entry.filePath)) {
+            return res.status(404).send('El archivo ya expiró o no está disponible');
+        }
+        const st = await fsp.stat(entry.filePath).catch(() => null);
+        res.setHeader('Content-Type', mimeFromFilename(safe, 'audio/mpeg'));
+        if (st && st.size > 0) res.setHeader('Content-Length', st.size);
+        res.setHeader('Content-Disposition', `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(safe)}`);
+        const stream = fs.createReadStream(entry.filePath);
+        return pipeline(stream, res, (err) => {
+            if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+                log(`[XS-Local] Stream interrumpido: ${err.message}`);
+            }
+        });
+    }
+
     if (parsed.origin !== XS_BASE) return res.status(400).send('Origen no permitido');
 
     const controller = new AbortController();
@@ -913,11 +1401,6 @@ app.get('/api/xs-file', async (req, res) => {
             },
             validateStatus: (status) => status >= 200 && status < 300 && status !== 204
         });
-
-        // Cortar por puntos de código Unicode completos (evita romper emojis y URIError)
-        const rawChars = Array.from(String(name || 'descarga').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim());
-        const safe = rawChars.slice(0, 140).join('').trim() || 'descarga';
-        const asciiFallback = safe.replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '').trim() || `download${path.extname(safe) || '.bin'}`;
 
         res.setHeader('Content-Type', mimeFromFilename(safe, r.headers['content-type']));
         if (r.headers['content-length'] && r.headers['content-length'] !== '0') {
