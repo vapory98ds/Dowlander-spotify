@@ -161,7 +161,9 @@ async function downloadTrack() {
 
             const name = `${currentData.artist} - ${currentData.name} [128kbps].mp3`;
             const a = document.createElement('a');
-            a.href = `${API_BASE}/api/xs-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
+            a.href = String(dlurl).startsWith('/api/xs-file?')
+                ? `${dlurl}&name=${encodeURIComponent(name)}`
+                : `${API_BASE}/api/xs-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
             a.download = name;
             document.body.appendChild(a);
             a.click();

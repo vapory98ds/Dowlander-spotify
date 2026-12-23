@@ -136,8 +136,94 @@ async function safeUnlink(filePath) {
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-app.use(cors());
-app.use(express.static('public'));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
+// ================== Cabeceras de seguridad ==================
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    next();
+});
+
+// ================== CORS estricto + escudo anti-uso externo de la API ==================
+const EXTRA_ALLOWED_ORIGINS = new Set(
+    String(process.env.ALLOWED_ORIGINS || '')
+        .split(',')
+        .map(s => s.trim().replace(/\/+$/, ''))
+        .filter(Boolean)
+);
+
+function isAllowedOrigin(req) {
+    const origin = req.headers.origin;
+    if (!origin) return true; // navegación directa / mismo origen sin header Origin
+    try {
+        const origUrl = new URL(origin);
+        const hostHeader = String(req.headers.host || '').split(',')[0].trim();
+        if (origUrl.host === hostHeader) return true;
+        if (EXTRA_ALLOWED_ORIGINS.has(origUrl.origin)) return true;
+    } catch {
+        return false;
+    }
+    return false;
+}
+
+app.use('/api', (req, res, next) => {
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (!isAllowedOrigin(req) || (fetchSite === 'cross-site' && req.path !== '/health')) {
+        return res.status(403).json({ ok: false, error: 'Acceso no autorizado' });
+    }
+    const origin = req.headers.origin;
+    if (origin && isAllowedOrigin(req)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+    }
+    next();
+});
+
+// ================== Rate limiting en memoria por IP (anti-scraping / abuso) ==================
+const rateBuckets = new Map();
+function createRateLimiter(windowMs, maxReqs, bucketName) {
+    return (req, res, next) => {
+        if (req.path === '/health' || req.path.startsWith('/track-progress') || req.path.startsWith('/album-progress')) {
+            return next();
+        }
+        const now = Date.now();
+        const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+        const key = `${bucketName}:${ip}`;
+        let entry = rateBuckets.get(key);
+        if (!entry || now > entry.resetAt) {
+            entry = { count: 0, resetAt: now + windowMs };
+            rateBuckets.set(key, entry);
+        }
+        entry.count++;
+        if (entry.count > maxReqs) {
+            const retrySec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+            res.setHeader('Retry-After', String(retrySec));
+            return res.status(429).json({ ok: false, error: 'Demasiadas peticiones. Espera unos segundos e intenta de nuevo.' });
+        }
+        next();
+    };
+}
+setInterval(() => {
+    const now = Date.now();
+    for (const [k, v] of rateBuckets.entries()) {
+        if (now > v.resetAt) rateBuckets.delete(k);
+    }
+}, 2 * 60 * 1000).unref();
+
+app.use('/api', createRateLimiter(60 * 1000, 100, 'api'));
+app.use('/api/xs/descargas', createRateLimiter(60 * 1000, 35, 'dl'));
+app.use('/api/start-track-download', createRateLimiter(60 * 1000, 20, 'trk'));
+app.use('/api/start-album-download', createRateLimiter(60 * 1000, 8, 'alb'));
+
+app.use(express.static('public', {
+    dotfiles: 'deny',
+    index: 'index.html'
+}));
 app.use(express.json({ limit: '1mb' }));
 
 // Global Request Logger
@@ -397,6 +483,52 @@ async function downloadAudio(trackId, trackName, trackArtist, outputPath, sessio
 const trackSessions = {};
 const albumSessions = {};
 const localXsFiles = new Map();
+const proxyTokenMap = new Map(); // token opaco -> { targetUrl, createdAt } (oculta XS_BASE al navegador)
+const PROXY_TOKEN_TTL_MS = 15 * 60 * 1000;
+const MAX_PROXY_TOKENS = 2000;
+
+function registerProxyToken(targetUrl) {
+    if (!targetUrl || typeof targetUrl !== 'string') return '';
+    if (proxyTokenMap.size >= MAX_PROXY_TOKENS) {
+        const oldestKey = proxyTokenMap.keys().next().value;
+        if (oldestKey) proxyTokenMap.delete(oldestKey);
+    }
+    const token = crypto.randomBytes(16).toString('hex');
+    proxyTokenMap.set(token, { targetUrl, createdAt: Date.now() });
+    return `/api/xs-file?t=${token}`;
+}
+
+function sanitizeUpstreamPayload(data) {
+    if (!data || typeof data !== 'object') return data;
+    const resObj = data.resultado;
+    if (!resObj || typeof resObj !== 'object') return data;
+
+    // Nunca exponer metadatos internos del proveedor upstream
+    delete resObj.fuente;
+    delete resObj.provider;
+
+    // Reemplazar URLs reales de descarga por tokens opacos del propio servidor
+    const maybeWrap = (u) => {
+        if (!u || typeof u !== 'string') return u;
+        if (u.startsWith('local://')) return registerProxyToken(u);
+        try {
+            const parsed = new URL(u);
+            if (parsed.origin === XS_BASE) return registerProxyToken(parsed.href);
+        } catch {}
+        return u;
+    };
+
+    if (resObj.dlurl) resObj.dlurl = maybeWrap(resObj.dlurl);
+    if (resObj.m4a) resObj.m4a = maybeWrap(resObj.m4a);
+    if (Array.isArray(resObj.medios)) {
+        resObj.medios.forEach(m => {
+            if (m && typeof m === 'object' && m.url) {
+                m.url = maybeWrap(m.url);
+            }
+        });
+    }
+    return data;
+}
 
 // Limpieza inicial de /temp al arrancar y barrido periódico cada 3 min
 async function sweepTempAndSessions(maxAgeMs = SESSION_TTL_MS) {
@@ -426,6 +558,12 @@ async function sweepTempAndSessions(maxAgeMs = SESSION_TTL_MS) {
             await safeUnlink(entry.filePath);
             localXsFiles.delete(token);
             log(`[GC] Archivo XS local expirado limpiado: ${token}`);
+        }
+    }
+
+    for (const [token, entry] of proxyTokenMap.entries()) {
+        if (now - (entry.createdAt || 0) > PROXY_TOKEN_TTL_MS) {
+            proxyTokenMap.delete(token);
         }
     }
 
@@ -1349,7 +1487,7 @@ app.get(/^\/api\/xs\/(.+)$/, async (req, res) => {
     }
     if (endpoint === 'descargas/deezer' || endpoint === 'descargas/applemusic') {
         const result = await handleDeezerOrAppleDownload(endpoint, req.query.url, req.query.bitrate);
-        return res.status(result.status).json(result.data);
+        return res.status(result.status).json(sanitizeUpstreamPayload(result.data));
     }
     try {
         const params = new URLSearchParams();
@@ -1369,12 +1507,12 @@ app.get(/^\/api\/xs\/(.+)$/, async (req, res) => {
             timeout: 75000,
             validateStatus: () => true
         });
-        // Ocultar metadatos internos de proveedor si vienen en la respuesta
+        // Ocultar metadatos y URLs internas del proveedor antes de responder al navegador
         if (r.data && typeof r.data === 'object' && r.data.resultado && typeof r.data.resultado === 'object') {
-            delete r.data.resultado.fuente;
             if (endpoint === 'descargas/ytmp3' && !r.data.resultado.bitrates) {
                 r.data.resultado.bitrates = [320, 192, 128];
             }
+            sanitizeUpstreamPayload(r.data);
         }
         res.status(r.status).json(r.data);
     } catch (e) {
@@ -1400,7 +1538,17 @@ function mimeFromFilename(filename, upstreamType) {
 }
 
 app.get('/api/xs-file', async (req, res) => {
-    const { url, name } = req.query;
+    const { t, name } = req.query;
+    const token = String(t || '').trim();
+    const tokenEntry = token ? proxyTokenMap.get(token) : null;
+    if (!tokenEntry) {
+        return res.status(404).send('Enlace de descarga inválido o expirado');
+    }
+    if (Date.now() - tokenEntry.createdAt > PROXY_TOKEN_TTL_MS) {
+        proxyTokenMap.delete(token);
+        return res.status(410).send('El enlace de descarga ya expiró');
+    }
+    const url = tokenEntry.targetUrl;
     let parsed;
     try { parsed = new URL(url); } catch { return res.status(400).send('URL inválida'); }
 

@@ -23,10 +23,12 @@ temp/
 Thumbs.db
 desktop.ini
 
-# Variables de entorno
+# Variables de entorno y cookies
 .env
 cookies.txt
+*cookies*.txt
 .env.local
+*-player-script.js
 
 # Posibles archivos de configuración de IDEs
 .vscode/

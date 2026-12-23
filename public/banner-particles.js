@@ -1,11 +1,19 @@
-// ===== Motor Interactivo de Banner en Partículas (X's Studio v2) =====
+// ===== Motor Interactivo de Banner en Partículas (X's Studio v3) =====
+// - Adaptativo al formato real de la imagen (desktop, tablet y teléfono)
+// - Persistencia permanente en IndexedDB + respaldo en localStorage
 (() => {
     const DEFAULT_BANNER_SRC = 'default-banner.jpg';
     const STORAGE_KEY_IMG = 'xs_banner_custom_image_v1';
-    const STORAGE_KEY_CFG = 'xs_banner_particle_cfg_v2';
+    const STORAGE_KEY_HAS_CUSTOM = 'xs_banner_has_custom_v1';
+    const STORAGE_KEY_CFG = 'xs_banner_particle_cfg_v3';
+
+    const IDB_NAME = 'xs_studio_banner_db';
+    const IDB_STORE = 'assets';
+    const IDB_KEY_BANNER = 'custom_banner_blob';
 
     const stage = document.getElementById('bannerStage');
     const bgWrap = stage?.querySelector('.hero-banner-bg');
+    const ambientImg = document.getElementById('bannerAmbientImg');
     const backdropImg = document.getElementById('bannerBackdropImg');
     const canvas = document.getElementById('bannerParticleCanvas');
     if (!stage || !canvas) return;
@@ -18,17 +26,86 @@
     const radiusValue = document.getElementById('bannerRadiusValue');
     const glitchToggle = document.getElementById('bannerGlitchToggle');
     const glowToggle = document.getElementById('bannerGlowToggle');
+    const fitButtons = Array.from(document.querySelectorAll('[data-fit]'));
     const resetBtn = document.getElementById('bannerResetBtn');
     const editToggle = document.getElementById('bannerEditToggle');
     const controlsBar = document.getElementById('bannerControlsBar');
     const customBadge = document.getElementById('bannerCustomBadge');
 
-    const isMobile = window.matchMedia('(max-width: 640px)').matches;
+    // ---------- Almacenamiento permanente (IndexedDB + fallback localStorage) ----------
+    function openBannerDB() {
+        return new Promise((resolve, reject) => {
+            if (!('indexedDB' in window)) return reject(new Error('IndexedDB no disponible'));
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(IDB_STORE)) {
+                    db.createObjectStore(IDB_STORE);
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function saveBannerToIDB(dataUrl) {
+        try {
+            const db = await openBannerDB();
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                tx.objectStore(IDB_STORE).put(dataUrl, IDB_KEY_BANNER);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+            db.close();
+            try { localStorage.setItem(STORAGE_KEY_HAS_CUSTOM, '1'); } catch {}
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    async function readBannerFromIDB() {
+        try {
+            const db = await openBannerDB();
+            const val = await new Promise((resolve, reject) => {
+                const tx = db.transaction(IDB_STORE, 'readonly');
+                const req = tx.objectStore(IDB_STORE).get(IDB_KEY_BANNER);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+            return (typeof val === 'string' && val.startsWith('data:image/')) ? val : null;
+        } catch {
+            return null;
+        }
+    }
+
+    async function deleteBannerFromIDB() {
+        try {
+            const db = await openBannerDB();
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                tx.objectStore(IDB_STORE).delete(IDB_KEY_BANNER);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+            db.close();
+        } catch {}
+        try {
+            localStorage.removeItem(STORAGE_KEY_IMG);
+            localStorage.removeItem(STORAGE_KEY_HAS_CUSTOM);
+        } catch {}
+    }
+
+    // ---------- Configuración ----------
+    const isMobile = () => window.matchMedia('(max-width: 640px)').matches;
     const defaultCfg = {
-        gap: isMobile ? 4 : 3,
+        gap: isMobile() ? 4 : 3,
         radius: 100,
         glitch: true,
-        glow: true
+        glow: true,
+        fit: 'contain' // 'contain' muestra TODA la imagen sin recortarla en PC ni teléfono
     };
 
     function loadConfig() {
@@ -40,7 +117,8 @@
                 gap: Math.min(10, Math.max(2, Number(parsed.gap) || defaultCfg.gap)),
                 radius: Math.min(200, Math.max(40, Number(parsed.radius) || defaultCfg.radius)),
                 glitch: typeof parsed.glitch === 'boolean' ? parsed.glitch : true,
-                glow: typeof parsed.glow === 'boolean' ? parsed.glow : true
+                glow: typeof parsed.glow === 'boolean' ? parsed.glow : true,
+                fit: parsed.fit === 'cover' ? 'cover' : 'contain'
             };
         } catch {
             return { ...defaultCfg };
@@ -53,9 +131,10 @@
                 gap: Number(gapSlider?.value || defaultCfg.gap),
                 radius: Number(radiusSlider?.value || defaultCfg.radius),
                 glitch: Boolean(glitchToggle?.checked),
-                glow: Boolean(glowToggle?.checked)
+                glow: Boolean(glowToggle?.checked),
+                fit: fitMode
             }));
-        } catch { /* modo privado o cuota llena */ }
+        } catch {}
     }
 
     function notify(msg, type = 'info') {
@@ -65,13 +144,7 @@
     }
 
     const cfg = loadConfig();
-    if (gapSlider) gapSlider.value = String(cfg.gap);
-    if (gapValue) gapValue.textContent = String(cfg.gap);
-    if (radiusSlider) radiusSlider.value = String(cfg.radius);
-    if (radiusValue) radiusValue.textContent = String(cfg.radius);
-    if (glitchToggle) glitchToggle.checked = cfg.glitch;
-    if (glowToggle) glowToggle.checked = cfg.glow;
-
+    let fitMode = cfg.fit;
     let width = 0;
     let height = 0;
     let particles = [];
@@ -84,21 +157,81 @@
     let canvasReady = false;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const mouse = {
-        x: -9999,
-        y: -9999,
-        radius: cfg.radius
-    };
+    const mouse = { x: -9999, y: -9999, radius: cfg.radius };
+
+    if (gapSlider) gapSlider.value = String(cfg.gap);
+    if (gapValue) gapValue.textContent = String(cfg.gap);
+    if (radiusSlider) radiusSlider.value = String(cfg.radius);
+    if (radiusValue) radiusValue.textContent = String(cfg.radius);
+    if (glitchToggle) glitchToggle.checked = cfg.glitch;
+    if (glowToggle) glowToggle.checked = cfg.glow;
+
+    function syncFitUI() {
+        fitButtons.forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.fit === fitMode);
+        });
+        stage.classList.toggle('banner-fit-cover', fitMode === 'cover');
+        stage.classList.toggle('banner-fit-contain', fitMode !== 'cover');
+        if (backdropImg) {
+            backdropImg.style.objectFit = fitMode === 'cover' ? 'cover' : 'contain';
+        }
+    }
+    syncFitUI();
 
     function applyGlowState() {
         if (!backdropImg) return;
         const showGlow = glowToggle ? glowToggle.checked : true;
-        if (!canvasReady) {
-            // Mientras las partículas se arman o si file:// impide leer píxeles, mostramos la imagen real
-            backdropImg.style.opacity = '0.92';
-        } else {
-            backdropImg.style.opacity = showGlow ? '0.22' : '0';
+        if (ambientImg) {
+            ambientImg.style.opacity = showGlow ? '0.32' : '0';
         }
+        if (!canvasReady) {
+            backdropImg.style.opacity = '0.94';
+        } else {
+            backdropImg.style.opacity = showGlow ? '0.24' : '0';
+        }
+    }
+
+    // Calcula las dimensiones exactas de dibujo para alinear imagen de respaldo + partículas
+    function computeDrawBox(srcW, srcH, boxW, boxH) {
+        if (fitMode === 'cover') {
+            const scale = Math.max(boxW / srcW, boxH / srcH);
+            const drawW = Math.max(1, Math.floor(srcW * scale));
+            const drawH = Math.max(1, Math.floor(srcH * scale));
+            return {
+                drawW,
+                drawH,
+                offsetX: Math.floor((boxW - drawW) / 2),
+                offsetY: Math.floor((boxH - drawH) * 0.25)
+            };
+        }
+        // 'contain' — muestra el 100% de la imagen sin cortar bordes en PC ni móvil
+        const scale = Math.min(boxW / srcW, boxH / srcH);
+        const drawW = Math.max(1, Math.floor(srcW * scale));
+        const drawH = Math.max(1, Math.floor(srcH * scale));
+        return {
+            drawW,
+            drawH,
+            offsetX: Math.floor((boxW - drawW) / 2),
+            offsetY: Math.floor((boxH - drawH) / 2)
+        };
+    }
+
+    // Adapta la altura del área del banner al formato (aspect ratio) real de la imagen
+    function syncAdaptiveBannerHeight() {
+        if (!bgWrap) return;
+        const srcW = currentImage?.naturalWidth || 736;
+        const srcH = currentImage?.naturalHeight || 226;
+        const aspect = srcW / srcH;
+        const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+        const mobile = vw <= 640;
+
+        // Altura ideal para mostrar la imagen completa al ancho del viewport
+        const idealH = vw / aspect;
+        const minH = mobile ? 145 : 210;
+        const maxH = mobile ? Math.round(vw * 0.62) : Math.min(440, Math.round(window.innerHeight * 0.52));
+        const finalH = Math.round(Math.max(minH, Math.min(maxH, idealH)));
+
+        stage.style.setProperty('--banner-visual-h', `${finalH}px`);
     }
 
     class Particle {
@@ -107,9 +240,8 @@
                 this.x = x;
                 this.y = y;
             } else {
-                // Efecto ensamblado suave sin salir demasiado de su posición final
-                this.x = x + (Math.random() - 0.5) * Math.min(260, width * 0.45);
-                this.y = y + (Math.random() - 0.5) * Math.min(180, height * 0.55);
+                this.x = x + (Math.random() - 0.5) * Math.min(200, width * 0.35);
+                this.y = y + (Math.random() - 0.5) * Math.min(140, height * 0.45);
             }
             this.originX = x;
             this.originY = y;
@@ -144,9 +276,8 @@
             this.x += this.vx;
             this.y += this.vy;
 
-            // Sutil efecto glitch horizontal/vertical tipo CRT
             if (glitchEnabled && !reducedMotion && Math.random() < 0.0022) {
-                this.y += (Math.random() - 0.5) * 16;
+                this.y += (Math.random() - 0.5) * 14;
             }
         }
 
@@ -206,24 +337,7 @@
         if (!srcW || !srcH) return;
 
         const userGap = Number(gapSlider?.value || defaultCfg.gap);
-        const aspectSrc = srcW / srcH;
-
-        // Llenar el hero de borde a borde con cover para banners apaisados,
-        // o contain para imágenes verticales/cuadradas subidas por el usuario.
-        let drawW, drawH, offsetX, offsetY;
-        if (aspectSrc >= 1.4) {
-            const scale = Math.max(width / srcW, height / srcH);
-            drawW = Math.max(1, Math.floor(srcW * scale));
-            drawH = Math.max(1, Math.floor(srcH * scale));
-            offsetX = Math.floor((width - drawW) / 2);
-            offsetY = Math.floor((height - drawH) * 0.28);
-        } else {
-            const scale = Math.min((width * 0.9) / srcW, (height * 0.92) / srcH);
-            drawW = Math.max(1, Math.floor(srcW * scale));
-            drawH = Math.max(1, Math.floor(srcH * scale));
-            offsetX = Math.floor((width - drawW) / 2);
-            offsetY = Math.floor((height - drawH) / 2);
-        }
+        const { drawW, drawH, offsetX, offsetY } = computeDrawBox(srcW, srcH, width, height);
 
         const tempCanvas = document.createElement('canvas');
         const tempCtx = tempCanvas.getContext('2d', { willReadFrequently: true });
@@ -234,9 +348,7 @@
         let imageData;
         try {
             imageData = tempCtx.getImageData(0, 0, drawW, drawH).data;
-        } catch (err) {
-            // Si el navegador bloquea lectura de píxeles (ej. abierto directo vía file://),
-            // mantenemos visible la imagen real en el banner sin romper la experiencia.
+        } catch {
             canvasReady = false;
             particles = [];
             ctx.clearRect(0, 0, width, height);
@@ -244,15 +356,16 @@
             return;
         }
 
-        const maxParticles = isMobile ? 7000 : 20000;
-        const estimatedTotal = (Math.min(drawW, width) / userGap) * (Math.min(drawH, height) / userGap);
+        const visibleArea = Math.min(drawW, width) * Math.min(drawH, height);
+        const maxParticles = isMobile() ? 7500 : 21000;
+        const estimatedTotal = visibleArea / (userGap * userGap);
         let gap = userGap;
-        if (estimatedTotal > maxParticles * 1.25) {
-            gap = Math.max(userGap, Math.ceil(Math.sqrt((Math.min(drawW, width) * Math.min(drawH, height)) / maxParticles)));
+        if (estimatedTotal > maxParticles * 1.2) {
+            gap = Math.max(userGap, Math.ceil(Math.sqrt(visibleArea / maxParticles)));
         }
 
         const bgMode = detectBackgroundMode(imageData, drawW, drawH);
-        const particleSize = Math.max(1.6, gap * 0.88);
+        const particleSize = Math.max(1.5, gap * 0.88);
         const nextParticles = [];
 
         for (let y = 0; y < drawH; y += gap) {
@@ -290,10 +403,11 @@
     }
 
     function resizeCanvas(instant = true) {
+        syncAdaptiveBannerHeight();
         const targetEl = bgWrap || stage;
         const rect = targetEl.getBoundingClientRect();
-        const nextW = Math.max(280, Math.floor(rect.width));
-        const nextH = Math.max(220, Math.floor(rect.height));
+        const nextW = Math.max(240, Math.floor(rect.width));
+        const nextH = Math.max(130, Math.floor(rect.height));
         if (nextW === width && nextH === height && particles.length > 0) return;
 
         width = canvas.width = nextW;
@@ -305,9 +419,7 @@
     }
 
     function drawFrame() {
-        // Limpiar con transparencia para dejar visible el glow sutil del banner y no crear bordes
         ctx.clearRect(0, 0, width, height);
-
         for (let i = 0; i < particles.length; i++) {
             const p = particles[i];
             p.update();
@@ -349,44 +461,60 @@
         }
     }
 
+    function setVisualSources(src) {
+        if (backdropImg) backdropImg.src = src;
+        if (ambientImg) ambientImg.src = src;
+    }
+
     function loadImageSrc(src, isCustom = false, persist = false) {
-        // Actualizamos la imagen de respaldo de inmediato para que nunca quede negro
-        if (backdropImg) {
-            backdropImg.src = src;
-        }
+        setVisualSources(src);
 
         const img = new Image();
-        // NO establecer crossOrigin para imágenes locales / same-origin / data URLs
-        // (evita bloqueos CORS en file:// y proxies)
         if (/^https?:\/\//i.test(src) && !src.startsWith(window.location.origin)) {
             img.crossOrigin = 'anonymous';
         }
 
-        img.onload = () => {
+        img.onload = async () => {
             currentImage = img;
             usingCustomImage = isCustom;
             updateBadge();
 
             if (persist && isCustom) {
-                try {
-                    const dataToSave = (src.length < 1800000) ? src : compressDataUrl(img);
-                    if (dataToSave) {
-                        localStorage.setItem(STORAGE_KEY_IMG, dataToSave);
+                // Guardado permanente en IndexedDB (soporta imágenes grandes sin perder calidad)
+                const okIDB = await saveBannerToIDB(src);
+                // Respaldo opcional en localStorage solo si es liviana
+                if (src.length < 1600000) {
+                    try {
+                        localStorage.setItem(STORAGE_KEY_IMG, src);
+                        localStorage.setItem(STORAGE_KEY_HAS_CUSTOM, '1');
+                    } catch {}
+                } else if (!okIDB) {
+                    const compressed = compressDataUrl(img);
+                    if (compressed) {
+                        try {
+                            localStorage.setItem(STORAGE_KEY_IMG, compressed);
+                            localStorage.setItem(STORAGE_KEY_HAS_CUSTOM, '1');
+                        } catch {
+                            notify('El banner se aplicó para esta sesión (espacio insuficiente en el navegador).', 'info');
+                        }
                     }
-                } catch {
-                    notify('El banner se aplicó para esta sesión (imagen muy pesada para guardar).', 'info');
                 }
             }
 
-            resizeCanvas(false);
-            createParticlesFromSource(img, false);
-            ensureAnimating();
+            syncAdaptiveBannerHeight();
+            // Esperar un frame para que el DOM actualice la altura antes de leer getBoundingClientRect()
+            requestAnimationFrame(() => {
+                width = 0;
+                height = 0;
+                resizeCanvas(false);
+                ensureAnimating();
+            });
         };
 
-        img.onerror = () => {
+        img.onerror = async () => {
             if (isCustom) {
                 notify('No se pudo cargar esa imagen. Restaurando banner por defecto.', 'error');
-                try { localStorage.removeItem(STORAGE_KEY_IMG); } catch {}
+                await deleteBannerFromIDB();
                 loadImageSrc(DEFAULT_BANNER_SRC, false, false);
             } else {
                 canvasReady = false;
@@ -408,7 +536,7 @@
             const dataUrl = ev.target?.result;
             if (typeof dataUrl === 'string') {
                 loadImageSrc(dataUrl, true, true);
-                notify('¡Banner actualizado en el motor de partículas!', 'success');
+                notify('¡Banner guardado permanentemente en tu navegador!', 'success');
             }
         };
         reader.readAsDataURL(file);
@@ -479,18 +607,14 @@
 
     editToggle?.addEventListener('click', (e) => {
         e.stopPropagation();
-        const isOpen = controlsBar?.classList.contains('is-open');
-        setPopoverOpen(!isOpen);
+        setPopoverOpen(!controlsBar?.classList.contains('is-open'));
     });
 
     controlsBar?.addEventListener('click', (e) => {
         e.stopPropagation();
     });
 
-    document.addEventListener('click', () => {
-        setPopoverOpen(false);
-    });
-
+    document.addEventListener('click', () => setPopoverOpen(false));
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') setPopoverOpen(false);
     });
@@ -527,8 +651,17 @@
         saveConfig();
     });
 
-    resetBtn?.addEventListener('click', () => {
-        try { localStorage.removeItem(STORAGE_KEY_IMG); } catch {}
+    fitButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+            fitMode = btn.dataset.fit === 'cover' ? 'cover' : 'contain';
+            syncFitUI();
+            saveConfig();
+            if (currentImage) createParticlesFromSource(currentImage, true);
+        });
+    });
+
+    resetBtn?.addEventListener('click', async () => {
+        await deleteBannerFromIDB();
         loadImageSrc(DEFAULT_BANNER_SRC, false, false);
         notify('Banner restaurado a la imagen por defecto.', 'success');
     });
@@ -549,19 +682,36 @@
     let resizeTimer = null;
     window.addEventListener('resize', () => {
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => resizeCanvas(true), 120);
+        resizeTimer = setTimeout(() => {
+            syncAdaptiveBannerHeight();
+            requestAnimationFrame(() => resizeCanvas(true));
+        }, 120);
     });
 
-    function init() {
+    async function init() {
         applyGlowState();
-        resizeCanvas(true);
+        syncAdaptiveBannerHeight();
 
-        let saved = null;
-        try {
-            saved = localStorage.getItem(STORAGE_KEY_IMG);
-        } catch {}
+        // Evita parpadeo de imagen por defecto si el usuario ya guardó su banner
+        let hasCustomFlag = false;
+        try { hasCustomFlag = localStorage.getItem(STORAGE_KEY_HAS_CUSTOM) === '1'; } catch {}
+        if (hasCustomFlag && backdropImg) backdropImg.style.opacity = '0';
 
-        if (saved && saved.startsWith('data:image/')) {
+        // 1) Buscar primero en IndexedDB (permanente, alta capacidad)
+        let saved = await readBannerFromIDB();
+
+        // 2) Respaldo / migración desde localStorage antiguo
+        if (!saved) {
+            try {
+                const legacy = localStorage.getItem(STORAGE_KEY_IMG);
+                if (legacy && legacy.startsWith('data:image/')) {
+                    saved = legacy;
+                    saveBannerToIDB(legacy).catch(() => {});
+                }
+            } catch {}
+        }
+
+        if (saved) {
             loadImageSrc(saved, true, false);
         } else {
             loadImageSrc(DEFAULT_BANNER_SRC, false, false);

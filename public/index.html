@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>X's Studio · Spotify, TikTok, Instagram & Music Downloader</title>
-    <link rel="stylesheet" href="style.css?v=9">
+    <link rel="stylesheet" href="style.css?v=11">
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
 </head>
@@ -20,8 +20,9 @@
 
     <!-- ===== HERO UNIFICADO CON BANNER INTERACTIVO SIN BORDES ===== -->
     <div class="hero-banner-wrap" id="bannerStage" aria-label="Encabezado con banner interactivo en partículas">
-        <!-- Capa visual del banner (imagen de respaldo + canvas de partículas) -->
+        <!-- Capa visual del banner (fondo ambiental + respaldo + canvas de partículas) -->
         <div class="hero-banner-bg" aria-hidden="true">
+            <img id="bannerAmbientImg" src="default-banner.jpg" alt="" class="banner-ambient-img" />
             <img id="bannerBackdropImg" src="default-banner.jpg" alt="" class="banner-backdrop-img" />
             <canvas id="bannerParticleCanvas" class="banner-particle-canvas"></canvas>
             <div class="banner-scanlines"></div>
@@ -81,6 +82,16 @@
                                 <span id="bannerRadiusValue" class="bc-val bc-val-wide">100</span>
                             </div>
                             <input type="range" id="bannerRadiusSlider" min="40" max="200" value="100" class="bc-range" aria-label="Radio de repulsión del mouse" />
+                        </div>
+
+                        <div class="bcp-row">
+                            <div class="bcp-label-line">
+                                <span class="bc-label">Ajuste de imagen</span>
+                            </div>
+                            <div class="bcp-segmented" role="group" aria-label="Modo de ajuste del banner">
+                                <button type="button" class="bcp-seg-btn active" data-fit="contain">Completo</button>
+                                <button type="button" class="bcp-seg-btn" data-fit="cover">Llenar</button>
+                            </div>
                         </div>
 
                         <div class="bcp-toggles">
@@ -401,9 +412,9 @@
         <p>&copy; 2026 Diseñado y desarrollado por <a href="https://github.com/vapory98ds" target="_blank" rel="noopener" class="footer-link">Xavi Sontay</a> · X's Engine</p>
     </footer>
 
-    <script src="script.js?v=8"></script>
-    <script src="xs.js?v=8"></script>
-    <script src="banner-particles.js?v=3"></script>
+    <script src="script.js?v=9"></script>
+    <script src="xs.js?v=9"></script>
+    <script src="banner-particles.js?v=4"></script>
     <script>
         // Generador de partículas luminosas variadas
         const particlesContainer = document.getElementById('particles');

@@ -94,7 +94,12 @@
     }
 
     function fileLink(dlurl, name) {
-        return `/api/xs-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
+        if (!dlurl) return '#';
+        const s = String(dlurl);
+        if (s.startsWith('/api/xs-file?')) {
+            return `${s}&name=${encodeURIComponent(name)}`;
+        }
+        return `/api/xs-file?url=${encodeURIComponent(s)}&name=${encodeURIComponent(name)}`;
     }
 
     function thumbLink(imgUrl) {
