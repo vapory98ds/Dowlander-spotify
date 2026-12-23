@@ -398,33 +398,56 @@ async function downloadAudio(trackId, trackName, trackArtist, outputPath, sessio
             return true;
         };
 
-        // INTENTO 0: X's API (MP3 directo desde Spotify, con reintento ante 429)
-        if (trackId) {
-            for (let attempt = 1; attempt <= 2; attempt++) {
-                try {
-                    setStatus("Descargando (X's Turbo)...");
-                    const api = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
-                        params: { url: `https://open.spotify.com/track/${trackId}` },
-                        timeout: 60000,
-                        validateStatus: () => true
-                    });
-                    if (api.status === 429 && attempt === 1) {
-                        log(`[XS] Rate limit 429 para ${trackId}, esperando 4s...`);
-                        await sleep(4000);
-                        continue;
-                    }
-                    const dlurl = api.data?.resultado?.dlurl;
-                    if (api.status !== 200 || !dlurl) throw new Error(`HTTP ${api.status}`);
+        // INTENTO 0: X's API directo de Spotify (solo si pidieron 128 kbps, timeout rápido)
+        if (trackId && targetBitrate <= 128) {
+            try {
+                setStatus("Descargando (X's Turbo)...");
+                const api = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
+                    params: { url: `https://open.spotify.com/track/${trackId}` },
+                    timeout: 12000,
+                    validateStatus: () => true
+                });
+                const dlurl = api.data?.resultado?.dlurl;
+                if (api.status === 200 && dlurl) {
                     await streamUrlToFile(dlurl, outputPath, 120000);
                     const st = await fsp.stat(outputPath).catch(() => null);
-                    if (st && st.size > 500000) return outputPath;
+                    if (st && st.size > 200000) return outputPath;
                     await safeUnlink(outputPath);
-                } catch (e) {
-                    log(`[XS Skip] ${e.message.substring(0, 80)}`);
+                } else {
+                    log(`[XS Spotify Skip] HTTP ${api.status}`);
+                }
+            } catch (e) {
+                log(`[XS Skip] ${e.message.substring(0, 80)}`);
+                await safeUnlink(outputPath);
+            }
+        }
+
+        // INTENTO 0.5: YouTube Turbo API con bitrate exacto (128 / 192 / 320 kbps)
+        try {
+            setStatus(`Preparando audio (${targetBitrate} kbps)...`);
+            const cleanTitle = String(trackName || '').replace(/\s*\([^)]*feat\.?[^)]*\)/gi, '').trim() || trackName;
+            const ytRes = await ytSearch(`${trackArtist} - ${cleanTitle} official audio`);
+            const bestVideo = pickBestYouTubeMatch(ytRes?.videos, { titulo: trackName, artista: trackArtist });
+            if (bestVideo) {
+                const ytDl = await httpClient.get(`${XS_BASE}/api/descargas/ytmp3`, {
+                    params: { url: bestVideo.url, bitrate: targetBitrate },
+                    timeout: 35000,
+                    validateStatus: () => true
+                });
+                const dlurl = ytDl.data?.resultado?.dlurl;
+                if (ytDl.status === 200 && dlurl) {
+                    await streamUrlToFile(dlurl, outputPath, 120000);
+                    const st = await fsp.stat(outputPath).catch(() => null);
+                    if (st && st.size > 150000) {
+                        log(`[YT-API] ✔ Audio OK (${targetBitrate}kbps): ${bestVideo.title}`);
+                        return outputPath;
+                    }
                     await safeUnlink(outputPath);
-                    break;
                 }
             }
+        } catch (e) {
+            log(`[YT-API Skip] ${String(e.message || e).substring(0, 80)}`);
+            await safeUnlink(outputPath);
         }
 
         // Los motores yt-dlp comparten semáforo estricto para proteger la RAM del servidor
@@ -1324,13 +1347,78 @@ function pickBestYouTubeMatch(videos, meta) {
     return bestScore >= 20 ? best : (videos.find(v => v && v.url && (!v.seconds || v.seconds >= 45)) || null);
 }
 
-async function resolveExternalAudioUrl(meta, bitrate = 128) {
+async function handleSpotifyDownload(rawUrl, rawBitrate) {
+    const cleanUrl = String(rawUrl || '').trim();
+    if (!cleanUrl) {
+        return { status: 400, data: { ok: false, error: 'Falta el enlace de Spotify' } };
+    }
+    const targetBitrate = normalizeBitrate(rawBitrate, 320);
+
+    // Si pidieron 128 kbps (o no especificaron bitrate), intentamos upstream rápido primero
+    if (!rawBitrate || targetBitrate <= 128) {
+        try {
+            const upstream = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
+                params: { url: cleanUrl },
+                timeout: 10000,
+                validateStatus: () => true
+            });
+            if (upstream.status === 200 && upstream.data?.ok && upstream.data?.resultado?.dlurl) {
+                if (upstream.data.resultado && typeof upstream.data.resultado === 'object') {
+                    upstream.data.resultado.bitrate = upstream.data.resultado.bitrate || 128;
+                    upstream.data.resultado.bitrates = [320, 192, 128];
+                }
+                return { status: 200, data: upstream.data };
+            }
+            log(`[XS-Spotify] Upstream omitido (HTTP ${upstream.status}), usando motor de calidades...`);
+        } catch (e) {
+            log(`[XS-Spotify] Upstream error: ${e.message}`);
+        }
+    }
+
+    try {
+        const preview = await getPreview(cleanUrl);
+        const meta = {
+            titulo: preview?.title || 'Track',
+            artista: preview?.artist || preview?.description || '',
+            allArtists: [preview?.artist || ''],
+            album: '',
+            duracionSegundos: 0,
+            duracion: '',
+            imagen: preview?.image || ''
+        };
+
+        let audio = await resolveExternalAudioUrl(meta, targetBitrate, true);
+        if (!audio) {
+            audio = await resolveLocalAudioFallback(meta, targetBitrate);
+        }
+
+        const resultado = {
+            tipo: 'cancion',
+            titulo: meta.titulo,
+            artista: meta.artista,
+            imagen: meta.imagen,
+            bitrate: audio.bitrate || targetBitrate,
+            bitrates: [320, 192, 128],
+            dlurl: audio.dlurl
+        };
+        if (audio.vence_en_minutos) {
+            resultado.vence_en_minutos = audio.vence_en_minutos;
+        }
+
+        return { status: 200, data: { ok: true, resultado } };
+    } catch (e) {
+        log(`[XS-Spotify] Error: ${e.message}`);
+        return { status: 500, data: { ok: false, error: 'No se pudo procesar la canción de Spotify en este momento.' } };
+    }
+}
+
+async function resolveExternalAudioUrl(meta, bitrate = 128, skipSpotifyUpstream = false) {
     const cleanTitle = String(meta.titulo || '').replace(/\s*\([^)]*feat\.?[^)]*\)/gi, '').trim() || meta.titulo;
     const query = `${meta.artista} ${cleanTitle}`.trim();
     const targetBitrate = normalizeBitrate(bitrate, 128);
 
     // Estrategia 1: Buscar pista equivalente en Spotify y usar descargas/spotify
-    if (targetBitrate <= 128) {
+    if (!skipSpotifyUpstream && targetBitrate <= 128) {
         try {
             const spSearch = await httpClient.get(`${XS_BASE}/api/buscar/spotify`, {
                 params: { q: query },
@@ -1484,6 +1572,10 @@ app.get(/^\/api\/xs\/(.+)$/, async (req, res) => {
     const endpoint = req.params[0].replace(/\/+$/, '');
     if (!XS_ALLOWED.has(endpoint)) {
         return res.status(404).json({ ok: false, error: 'Endpoint no permitido' });
+    }
+    if (endpoint === 'descargas/spotify') {
+        const result = await handleSpotifyDownload(req.query.url, req.query.bitrate);
+        return res.status(result.status).json(sanitizeUpstreamPayload(result.data));
     }
     if (endpoint === 'descargas/deezer' || endpoint === 'descargas/applemusic') {
         const result = await handleDeezerOrAppleDownload(endpoint, req.query.url, req.query.bitrate);

@@ -149,37 +149,36 @@ async function downloadTrack() {
         if (progress < 85) setBarProgress(progress + 4);
     }, 300);
 
-    // ===== RUTA TURBO: enlace directo + descarga nativa del navegador =====
-    if (bitrate <= 128) {
-        try {
-            statusMsg.innerText = "⚡ Preparando descarga turbo (128 kbps)...";
-            const spUrl = `https://open.spotify.com/track/${currentData.id}`;
-            const r = await fetch(`${API_BASE}/api/xs/descargas/spotify?url=${encodeURIComponent(spUrl)}`);
-            const data = await r.json();
-            const dlurl = data?.resultado?.dlurl;
-            if (!r.ok || !dlurl) throw new Error('turbo no disponible');
+    // ===== RUTA TURBO: enlace directo con calidad exacta (128 / 192 / 320 kbps) =====
+    try {
+        statusMsg.innerText = `⚡ Preparando descarga (${bitrate} kbps)...`;
+        const spUrl = `https://open.spotify.com/track/${currentData.id}`;
+        const r = await fetch(`${API_BASE}/api/xs/descargas/spotify?url=${encodeURIComponent(spUrl)}&bitrate=${bitrate}`);
+        const data = await r.json();
+        const dlurl = data?.resultado?.dlurl;
+        const actualBitrate = data?.resultado?.bitrate || bitrate;
+        if (!r.ok || !dlurl) throw new Error('turbo no disponible');
 
-            const name = `${currentData.artist} - ${currentData.name} [128kbps].mp3`;
-            const a = document.createElement('a');
-            a.href = String(dlurl).startsWith('/api/xs-file?')
-                ? `${dlurl}&name=${encodeURIComponent(name)}`
-                : `${API_BASE}/api/xs-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
-            a.download = name;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
+        const name = `${currentData.artist} - ${currentData.name} [${actualBitrate}kbps].mp3`;
+        const a = document.createElement('a');
+        a.href = String(dlurl).startsWith('/api/xs-file?')
+            ? `${dlurl}&name=${encodeURIComponent(name)}`
+            : `${API_BASE}/api/xs-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
 
-            clearInterval(progressInterval);
-            setBarProgress(100);
-            visualDownloading.style.display = 'none';
-            visualFinished.style.display = 'flex';
-            statusMsg.innerText = "✅ ¡Descarga iniciada (128 kbps)! Revísala en tu navegador";
-            statusMsg.className = 'status success';
-            return;
-        } catch (e) {
-            console.warn('Turbo falló, usando motor de respaldo:', e.message);
-            statusMsg.innerText = "🔄 Usando motor de respaldo...";
-        }
+        clearInterval(progressInterval);
+        setBarProgress(100);
+        visualDownloading.style.display = 'none';
+        visualFinished.style.display = 'flex';
+        statusMsg.innerText = `✅ ¡Descarga iniciada (${actualBitrate} kbps)! Revísala en tu navegador`;
+        statusMsg.className = 'status success';
+        return;
+    } catch (e) {
+        console.warn('Turbo falló, usando motor de respaldo:', e.message);
+        statusMsg.innerText = `🔄 Usando motor de respaldo (${bitrate} kbps)...`;
     }
 
     try {
@@ -215,8 +214,9 @@ async function downloadTrack() {
                 } else if (data.status === 'error') {
                     eventSource.close();
                     reject(new Error(data.error || 'Error procesando pista'));
+                } else if (data.message) {
+                    statusMsg.innerText = `🎶 ${data.message}`;
                 }
-                // 'downloading' events just keep the connection alive; the interval handles the bar
             };
 
             eventSource.onerror = () => {
@@ -233,13 +233,13 @@ async function downloadTrack() {
         if (!fileResponse.ok) throw new Error('El archivo MP3 no está listo');
 
         const blob = await fileResponse.blob();
-        triggerDownload(blob, `${currentData.name}.mp3`);
+        triggerDownload(blob, `${currentData.name} [${bitrate}kbps].mp3`);
 
         setBarProgress(100);
         visualDownloading.style.display = 'none';
         visualFinished.style.display = 'flex';
 
-        statusMsg.innerText = "✅ ¡Canción descargada!";
+        statusMsg.innerText = `✅ ¡Canción descargada (${bitrate} kbps)!`;
         statusMsg.className = 'status success';
     } catch (e) {
         clearInterval(progressInterval);

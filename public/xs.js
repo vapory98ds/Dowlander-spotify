@@ -234,7 +234,7 @@
 
         if (isMp4) {
             params.calidad = quality || '720p';
-        } else if (src === 'youtube' || src === 'deezer' || src === 'applemusic') {
+        } else if (src === 'youtube' || src === 'spotify' || src === 'deezer' || src === 'applemusic') {
             if (quality) params.bitrate = quality;
         }
 
@@ -507,7 +507,7 @@
                 </div>
             </div>` : '';
 
-        const audioChipsHtml = (src === 'youtube' || src === 'deezer' || src === 'applemusic') ? `
+        const audioChipsHtml = (src === 'youtube' || src === 'spotify' || src === 'deezer' || src === 'applemusic') ? `
             <div class="quality-panel-group">
                 <span class="qp-title"><i class="fas fa-headphones"></i> Calidades de Audio disponibles</span>
                 <div class="qp-chips">
