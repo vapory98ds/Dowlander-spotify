@@ -248,14 +248,30 @@ async function streamUrlToFile(url, outputPath, timeoutMs = 120000) {
     }
 }
 
+// ================== Validadores de calidad ==================
+const ALLOWED_AUDIO_BITRATES = new Set([128, 192, 320]);
+const ALLOWED_VIDEO_QUALITIES = new Set(['2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p']);
+
+function normalizeBitrate(raw, fallback = 320) {
+    const num = parseInt(raw, 10);
+    return ALLOWED_AUDIO_BITRATES.has(num) ? num : fallback;
+}
+
+function normalizeVideoQuality(raw, fallback = '720p') {
+    const val = String(raw || '').trim().toLowerCase();
+    const withP = /^\d+$/.test(val) ? `${val}p` : val;
+    return ALLOWED_VIDEO_QUALITIES.has(withP) ? withP : fallback;
+}
+
 // Motor principal de descarga - TURBO 4.0 (X's API c/ retry > SC > Audiomack > YouTube)
-async function downloadAudio(trackId, trackName, trackArtist, outputPath, session = null) {
+async function downloadAudio(trackId, trackName, trackArtist, outputPath, session = null, bitrate = 320) {
+    const targetBitrate = normalizeBitrate(bitrate, 320);
     return globalDownloadSem.run(async () => {
         const query = `${trackArtist} - ${trackName}`;
         const baseOptions = {
             extractAudio: true,
             audioFormat: 'mp3',
-            audioQuality: 0,
+            audioQuality: `${targetBitrate}K`,
             ffmpegLocation: path.dirname(ffmpegPath),
             output: outputPath,
             noCheckCertificates: true,
@@ -435,19 +451,21 @@ setInterval(() => {
 // ================== Descarga de pista individual (respaldo) ==================
 app.post('/api/start-track-download', async (req, res) => {
     try {
-        const { id, name, artist, image } = req.body || {};
+        const { id, name, artist, image, bitrate } = req.body || {};
         if (!id || !name || !artist) {
             return res.status(400).json({ error: 'Faltan datos de la canción (id, name o artist)' });
         }
 
+        const targetBitrate = normalizeBitrate(bitrate, 320);
         const sessionId = 'trk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-        log(`[Track] Starting session ${sessionId} for "${name}" by "${artist}" (ID: ${id})`);
+        log(`[Track] Starting session ${sessionId} for "${name}" by "${artist}" (ID: ${id}, ${targetBitrate}kbps)`);
 
         trackSessions[sessionId] = {
             id: String(id),
             name: String(name),
             artist: String(artist),
             image: image ? String(image) : '',
+            bitrate: targetBitrate,
             status: 'downloading',
             filePath: null,
             error: null,
@@ -477,9 +495,9 @@ async function processTrack(sessionId) {
     const tempFile = path.join(TEMP_DIR, `${sessionId}_${safeName}.mp3`);
 
     try {
-        session.dynamicStatus = 'Iniciando descarga (Turbo)...';
+        session.dynamicStatus = `Iniciando descarga (${session.bitrate || 320} kbps)...`;
         const [, cover] = await Promise.all([
-            downloadAudio(session.id, session.name, session.artist, tempFile, session),
+            downloadAudio(session.id, session.name, session.artist, tempFile, session, session.bitrate || 320),
             downloadImage(session.image)
         ]);
 
@@ -584,7 +602,7 @@ async function downloadParallel(tasks, concurrency, onProgress) {
 
 app.post('/api/start-album-download', async (req, res) => {
     try {
-        const { name: albumName, tracks, image: albumCover } = req.body || {};
+        const { name: albumName, tracks, image: albumCover, bitrate } = req.body || {};
         if (!Array.isArray(tracks) || tracks.length === 0) {
             return res.status(400).json({ error: 'La lista de canciones está vacía o es inválida' });
         }
@@ -594,15 +612,17 @@ app.post('/api/start-album-download', async (req, res) => {
             return res.status(429).json({ error: 'Servidor procesando varias playlists ahora mismo. Intenta en unos segundos.' });
         }
 
+        const targetBitrate = normalizeBitrate(bitrate, 320);
         const safeTracks = tracks.slice(0, MAX_ALBUM_TRACKS);
         const sessionId = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-        log(`[Album] Starting session ${sessionId} for "${albumName}" (${safeTracks.length} tracks)`);
+        log(`[Album] Starting session ${sessionId} for "${albumName}" (${safeTracks.length} tracks, ${targetBitrate}kbps)`);
 
         albumSessions[sessionId] = {
             albumName: String(albumName || 'Album'),
             tracks: safeTracks,
             albumCover: albumCover ? String(albumCover) : '',
+            bitrate: targetBitrate,
             status: 'downloading',
             progress: [],
             completed: 0,
@@ -644,7 +664,7 @@ async function processAlbum(sessionId) {
             const tempFile = path.join(TEMP_DIR, `${sessionId}_${i}_${safeName}.mp3`);
 
             log(`[Album ${sessionId}] Downloading ${i + 1}/${tracks.length}: ${tName} (ID: ${tId})`);
-            await downloadAudio(tId, tName, tArtist, tempFile, session);
+            await downloadAudio(tId, tName, tArtist, tempFile, session, session.bitrate || 320);
 
             try {
                 const tags = {
@@ -1166,56 +1186,60 @@ function pickBestYouTubeMatch(videos, meta) {
     return bestScore >= 20 ? best : (videos.find(v => v && v.url && (!v.seconds || v.seconds >= 45)) || null);
 }
 
-async function resolveExternalAudioUrl(meta) {
+async function resolveExternalAudioUrl(meta, bitrate = 128) {
     const cleanTitle = String(meta.titulo || '').replace(/\s*\([^)]*feat\.?[^)]*\)/gi, '').trim() || meta.titulo;
     const query = `${meta.artista} ${cleanTitle}`.trim();
+    const targetBitrate = normalizeBitrate(bitrate, 128);
 
     // Estrategia 1: Buscar pista equivalente en Spotify y usar descargas/spotify
-    try {
-        const spSearch = await httpClient.get(`${XS_BASE}/api/buscar/spotify`, {
-            params: { q: query },
-            timeout: 15000,
-            validateStatus: () => true
-        });
-        const bestMatch = pickBestSpotifyMatch(spSearch.data?.resultados, meta);
-        if (bestMatch) {
-            for (let attempt = 1; attempt <= 2; attempt++) {
-                const spDl = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
-                    params: { url: bestMatch.url },
-                    timeout: 30000,
-                    validateStatus: () => true
-                });
-                if (spDl.status === 429 && attempt === 1) {
-                    await sleep(2500);
-                    continue;
+    if (targetBitrate <= 128) {
+        try {
+            const spSearch = await httpClient.get(`${XS_BASE}/api/buscar/spotify`, {
+                params: { q: query },
+                timeout: 15000,
+                validateStatus: () => true
+            });
+            const bestMatch = pickBestSpotifyMatch(spSearch.data?.resultados, meta);
+            if (bestMatch) {
+                for (let attempt = 1; attempt <= 2; attempt++) {
+                    const spDl = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
+                        params: { url: bestMatch.url },
+                        timeout: 30000,
+                        validateStatus: () => true
+                    });
+                    if (spDl.status === 429 && attempt === 1) {
+                        await sleep(2500);
+                        continue;
+                    }
+                    const dlurl = spDl.data?.resultado?.dlurl;
+                    if (spDl.status === 200 && dlurl) {
+                        log(`[XS-Repair] Resuelto vía Spotify (${bestMatch.titulo} - ${bestMatch.artista})`);
+                        return { dlurl, bitrate: targetBitrate };
+                    }
+                    break;
                 }
-                const dlurl = spDl.data?.resultado?.dlurl;
-                if (spDl.status === 200 && dlurl) {
-                    log(`[XS-Repair] Resuelto vía Spotify (${bestMatch.titulo} - ${bestMatch.artista})`);
-                    return { dlurl };
-                }
-                break;
             }
+        } catch (e) {
+            log(`[XS-Repair] Spotify fallback error: ${e.message}`);
         }
-    } catch (e) {
-        log(`[XS-Repair] Spotify fallback error: ${e.message}`);
     }
 
-    // Estrategia 2: Buscar en YouTube con yt-search y obtener MP3 en descargas/ytmp3
+    // Estrategia 2: Buscar en YouTube con yt-search y obtener MP3 en descargas/ytmp3 con bitrate elegido
     try {
         const ytRes = await ytSearch(`${meta.artista} - ${cleanTitle} official audio`);
         const bestVideo = pickBestYouTubeMatch(ytRes?.videos, meta);
         if (bestVideo) {
             const ytDl = await httpClient.get(`${XS_BASE}/api/descargas/ytmp3`, {
-                params: { url: bestVideo.url },
+                params: { url: bestVideo.url, bitrate: targetBitrate },
                 timeout: 35000,
                 validateStatus: () => true
             });
             const dlurl = ytDl.data?.resultado?.dlurl;
             if (ytDl.status === 200 && dlurl) {
-                log(`[XS-Repair] Resuelto vía YouTube (${bestVideo.title})`);
+                log(`[XS-Repair] Resuelto vía YouTube (${bestVideo.title}, ${targetBitrate}kbps)`);
                 return {
                     dlurl,
+                    bitrate: ytDl.data.resultado.bitrate || targetBitrate,
                     vence_en_minutos: ytDl.data.resultado.vence_en_minutos
                 };
             }
@@ -1227,12 +1251,13 @@ async function resolveExternalAudioUrl(meta) {
     return null;
 }
 
-async function resolveLocalAudioFallback(meta) {
+async function resolveLocalAudioFallback(meta, bitrate = 320) {
+    const targetBitrate = normalizeBitrate(bitrate, 320);
     const token = 'xs_' + Date.now().toString(36) + '_' + crypto.randomBytes(5).toString('hex');
     const tempFile = path.join(TEMP_DIR, `${token}.mp3`);
 
     const [, cover] = await Promise.all([
-        downloadAudio(null, meta.titulo, meta.artista || 'Unknown', tempFile),
+        downloadAudio(null, meta.titulo, meta.artista || 'Unknown', tempFile, null, targetBitrate),
         downloadImage(meta.imagen)
     ]);
 
@@ -1246,31 +1271,34 @@ async function resolveLocalAudioFallback(meta) {
     }
 
     localXsFiles.set(token, { filePath: tempFile, createdAt: Date.now() });
-    log(`[XS-Repair] Resuelto vía motor local (${token})`);
-    return { dlurl: `local://${token}` };
+    log(`[XS-Repair] Resuelto vía motor local (${token}, ${targetBitrate}kbps)`);
+    return { dlurl: `local://${token}`, bitrate: targetBitrate };
 }
 
-async function handleDeezerOrAppleDownload(endpoint, rawUrl) {
+async function handleDeezerOrAppleDownload(endpoint, rawUrl, rawBitrate) {
     const cleanUrl = String(rawUrl || '').trim();
     if (!cleanUrl) {
         return { status: 400, data: { ok: false, error: 'Falta el enlace de la canción' } };
     }
+    const targetBitrate = normalizeBitrate(rawBitrate, 320);
 
-    // Intentar primero el proveedor upstream por si vuelve a responder en el futuro
-    try {
-        const upstream = await httpClient.get(`${XS_BASE}/api/${endpoint}`, {
-            params: { url: cleanUrl },
-            timeout: 10000,
-            validateStatus: () => true
-        });
-        if (upstream.status === 200 && upstream.data?.ok && (upstream.data?.resultado?.dlurl || upstream.data?.resultado?.m4a)) {
-            if (upstream.data.resultado && typeof upstream.data.resultado === 'object') {
-                delete upstream.data.resultado.fuente;
+    // Intentar primero el proveedor upstream solo si no se pidió un bitrate específico distinto de 128
+    if (!rawBitrate) {
+        try {
+            const upstream = await httpClient.get(`${XS_BASE}/api/${endpoint}`, {
+                params: { url: cleanUrl },
+                timeout: 10000,
+                validateStatus: () => true
+            });
+            if (upstream.status === 200 && upstream.data?.ok && (upstream.data?.resultado?.dlurl || upstream.data?.resultado?.m4a)) {
+                if (upstream.data.resultado && typeof upstream.data.resultado === 'object') {
+                    delete upstream.data.resultado.fuente;
+                }
+                return { status: 200, data: upstream.data };
             }
-            return { status: 200, data: upstream.data };
+        } catch (e) {
+            log(`[XS-Repair] Upstream ${endpoint} omitido: ${e.message}`);
         }
-    } catch (e) {
-        log(`[XS-Repair] Upstream ${endpoint} omitido: ${e.message}`);
     }
 
     try {
@@ -1278,9 +1306,9 @@ async function handleDeezerOrAppleDownload(endpoint, rawUrl) {
             ? await resolveDeezerTrack(cleanUrl)
             : await resolveAppleMusicTrack(cleanUrl);
 
-        let audio = await resolveExternalAudioUrl(meta);
+        let audio = await resolveExternalAudioUrl(meta, targetBitrate);
         if (!audio) {
-            audio = await resolveLocalAudioFallback(meta);
+            audio = await resolveLocalAudioFallback(meta, targetBitrate);
         }
 
         const resultado = {
@@ -1290,6 +1318,8 @@ async function handleDeezerOrAppleDownload(endpoint, rawUrl) {
             album: meta.album,
             duracion: meta.duracion,
             imagen: meta.imagen,
+            bitrate: audio.bitrate || targetBitrate,
+            bitrates: [320, 192, 128],
             dlurl: audio.dlurl
         };
         if (audio.vence_en_minutos) {
@@ -1318,11 +1348,23 @@ app.get(/^\/api\/xs\/(.+)$/, async (req, res) => {
         return res.status(404).json({ ok: false, error: 'Endpoint no permitido' });
     }
     if (endpoint === 'descargas/deezer' || endpoint === 'descargas/applemusic') {
-        const result = await handleDeezerOrAppleDownload(endpoint, req.query.url);
+        const result = await handleDeezerOrAppleDownload(endpoint, req.query.url, req.query.bitrate);
         return res.status(result.status).json(result.data);
     }
     try {
-        const qs = new URLSearchParams(req.query).toString();
+        const params = new URLSearchParams();
+        for (const [k, v] of Object.entries(req.query || {})) {
+            if (v !== undefined && v !== null && String(v).trim() !== '') {
+                params.set(k, String(v).trim());
+            }
+        }
+        if (endpoint === 'descargas/ytmp3' && params.has('bitrate')) {
+            params.set('bitrate', String(normalizeBitrate(params.get('bitrate'), 320)));
+        }
+        if (endpoint === 'descargas/ytmp4' && params.has('calidad')) {
+            params.set('calidad', normalizeVideoQuality(params.get('calidad'), '720p'));
+        }
+        const qs = params.toString();
         const r = await httpClient.get(`${XS_BASE}/api/${endpoint}${qs ? '?' + qs : ''}`, {
             timeout: 75000,
             validateStatus: () => true
@@ -1330,6 +1372,9 @@ app.get(/^\/api\/xs\/(.+)$/, async (req, res) => {
         // Ocultar metadatos internos de proveedor si vienen en la respuesta
         if (r.data && typeof r.data === 'object' && r.data.resultado && typeof r.data.resultado === 'object') {
             delete r.data.resultado.fuente;
+            if (endpoint === 'descargas/ytmp3' && !r.data.resultado.bitrates) {
+                r.data.resultado.bitrates = [320, 192, 128];
+            }
         }
         res.status(r.status).json(r.data);
     } catch (e) {

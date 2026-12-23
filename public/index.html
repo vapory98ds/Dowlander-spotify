@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>X's Studio · Spotify, TikTok, Instagram & Music Downloader</title>
-    <link rel="stylesheet" href="style.css?v=6">
+    <link rel="stylesheet" href="style.css?v=9">
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
 </head>
@@ -18,46 +18,112 @@
     <div class="ambient-glow glow-2"></div>
     <div class="ambient-glow glow-3"></div>
 
-    <!-- Barra superior: Perfil + Estado en vivo -->
-    <div class="top-bar">
-        <a href="https://github.com/vapory98ds" target="_blank" rel="noopener" class="github-profile-float">
-            <div class="img-wrapper">
-                <img src="https://github.com/vapory98ds.png" alt="Xavi Sontay">
-                <div class="pulse-ring"></div>
-            </div>
-            <div class="github-info-float">
-                <span class="created-by">CREADO POR</span>
-                <span class="github-name-float">Xavi Sontay</span>
-            </div>
-            <i class="fab fa-github github-icon"></i>
-        </a>
-
-        <div class="live-pill" title="Motor X's Turbo activo y protegido">
-            <span class="live-dot"></span>
-            <span class="live-text">X's TURBO · ONLINE</span>
+    <!-- ===== HERO UNIFICADO CON BANNER INTERACTIVO SIN BORDES ===== -->
+    <div class="hero-banner-wrap" id="bannerStage" aria-label="Encabezado con banner interactivo en partículas">
+        <!-- Capa visual del banner (imagen de respaldo + canvas de partículas) -->
+        <div class="hero-banner-bg" aria-hidden="true">
+            <img id="bannerBackdropImg" src="default-banner.jpg" alt="" class="banner-backdrop-img" />
+            <canvas id="bannerParticleCanvas" class="banner-particle-canvas"></canvas>
+            <div class="banner-scanlines"></div>
+            <div class="banner-fade-overlay"></div>
         </div>
-    </div>
 
-    <div class="main-container">
-        <!-- Header dinámico con ecualizador vivo -->
-        <header class="app-header">
-            <div class="hero-logo-cluster">
-                <div class="logo-orbit"></div>
-                <div class="logo-wrapper" id="heroLogoWrapper">
-                    <i id="heroIcon" class="fab fa-spotify spotify-icon"></i>
+        <!-- Barra superior flotante sobre el banner -->
+        <div class="top-bar">
+            <a href="https://github.com/vapory98ds" target="_blank" rel="noopener" class="github-profile-float">
+                <div class="img-wrapper">
+                    <img src="https://github.com/vapory98ds.png" alt="Xavi Sontay">
+                    <div class="pulse-ring"></div>
                 </div>
-                <div class="live-eq" aria-hidden="true">
-                    <span></span><span></span><span></span><span></span><span></span>
+                <div class="github-info-float">
+                    <span class="created-by">CREADO POR</span>
+                    <span class="github-name-float">Xavi Sontay</span>
+                </div>
+                <i class="fab fa-github github-icon"></i>
+            </a>
+
+            <div class="top-bar-right">
+                <div class="live-pill" title="Motor X's Turbo activo y protegido">
+                    <span class="live-dot"></span>
+                    <span class="live-text">X's TURBO · ONLINE</span>
+                </div>
+
+                <!-- Botón discreto de tuerca para editar el banner y partículas -->
+                <div class="banner-gear-wrap">
+                    <button type="button" id="bannerEditToggle" class="banner-gear-btn" aria-expanded="false" aria-controls="bannerControlsBar" title="Configurar banner y partículas" aria-label="Configurar banner y partículas">
+                        <i class="fas fa-gear"></i>
+                    </button>
+
+                    <!-- Panel flotante desplegable -->
+                    <div id="bannerControlsBar" class="banner-controls-popover" role="region" aria-label="Ajustes del banner en partículas">
+                        <div class="bcp-header">
+                            <span><i class="fas fa-wand-magic-sparkles"></i> Banner & Partículas</span>
+                            <span id="bannerCustomBadge" class="banner-custom-badge hidden">Personalizado</span>
+                        </div>
+
+                        <label for="bannerUpload" class="bc-upload-btn" title="Subir imagen para el banner">
+                            <i class="fas fa-upload"></i>
+                            <span>Cambiar imagen</span>
+                        </label>
+                        <input type="file" id="bannerUpload" accept="image/*" class="hidden-file-input" />
+
+                        <div class="bcp-row">
+                            <div class="bcp-label-line">
+                                <span class="bc-label">Detalle</span>
+                                <span id="bannerGapValue" class="bc-val">3</span>
+                            </div>
+                            <input type="range" id="bannerGapSlider" min="2" max="10" value="3" class="bc-range" aria-label="Detalle de partículas" />
+                        </div>
+
+                        <div class="bcp-row">
+                            <div class="bcp-label-line">
+                                <span class="bc-label">Radio mouse</span>
+                                <span id="bannerRadiusValue" class="bc-val bc-val-wide">100</span>
+                            </div>
+                            <input type="range" id="bannerRadiusSlider" min="40" max="200" value="100" class="bc-range" aria-label="Radio de repulsión del mouse" />
+                        </div>
+
+                        <div class="bcp-toggles">
+                            <label class="bc-check">
+                                <input type="checkbox" id="bannerGlitchToggle" checked />
+                                <span>Efecto Glitch</span>
+                            </label>
+                            <label class="bc-check">
+                                <input type="checkbox" id="bannerGlowToggle" checked />
+                                <span>Fondo sutil</span>
+                            </label>
+                        </div>
+
+                        <button type="button" id="bannerResetBtn" class="bc-reset-btn hidden" title="Restaurar imagen por defecto">
+                            <i class="fas fa-rotate-left"></i>
+                            <span>Restaurar banner por defecto</span>
+                        </button>
+                    </div>
                 </div>
             </div>
+        </div>
 
-            <h1 class="main-title">
-                <span id="heroTitleMain">Spotify</span> <span class="text-gradient" id="heroTitleAccent">Downloader</span>
-            </h1>
-            <p class="subtitle" id="heroSubtitle">Descarga canciones, álbumes completos y playlists en máxima calidad al instante.</p>
+        <!-- Identidad + navegación acopladas sobre el banner -->
+        <header class="app-header">
+            <div class="header-identity">
+                <div class="hero-logo-cluster">
+                    <div class="logo-orbit"></div>
+                    <div class="logo-wrapper" id="heroLogoWrapper">
+                        <i id="heroIcon" class="fab fa-spotify spotify-icon"></i>
+                    </div>
+                    <div class="live-eq" aria-hidden="true">
+                        <span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                </div>
+
+                <h1 class="main-title">
+                    <span id="heroTitleMain">Spotify</span> <span class="text-gradient" id="heroTitleAccent">Downloader</span>
+                </h1>
+                <p class="subtitle" id="heroSubtitle">Descarga canciones, álbumes completos y playlists en máxima calidad al instante.</p>
+            </div>
         </header>
 
-        <!-- Navegación de 5 pestañas reactivas -->
+        <!-- Navegación de 5 pestañas reactivas sobre el borde inferior del banner -->
         <nav class="tabs" role="tablist" aria-label="Secciones de descarga">
             <button class="tab active" data-tab="tab-spotify" data-theme="spotify">
                 <i class="fab fa-spotify"></i><span>Spotify</span>
@@ -75,6 +141,9 @@
                 <i class="fas fa-microphone-lines"></i><span>Letras</span>
             </button>
         </nav>
+    </div>
+
+    <div class="main-container">
 
         <!-- ===== PESTAÑA 1: SPOTIFY (Tracks, Álbumes y Playlists) ===== -->
         <section id="tab-spotify" class="tab-panel">
@@ -156,6 +225,14 @@
 
                         <!-- Controles de Acción -->
                         <div class="action-controls">
+                            <div class="quality-inline">
+                                <label for="spotifyAudioQuality" class="quality-label"><i class="fas fa-wave-square"></i> Audio:</label>
+                                <select id="spotifyAudioQuality" class="cb-select quality-select" aria-label="Calidad de audio para Spotify">
+                                    <option value="320" selected>MP3 320 kbps · Máxima</option>
+                                    <option value="192">MP3 192 kbps · Alta</option>
+                                    <option value="128">MP3 128 kbps · Estándar</option>
+                                </select>
+                            </div>
                             <button id="downloadBtn" class="btn-download" onclick="startDownload()">
                                 <span class="btn-text">Descargar</span>
                                 <i class="fas fa-arrow-down btn-icon-right"></i>
@@ -210,10 +287,33 @@
                         <i class="fas fa-search btn-icon"></i> <span>Buscar</span>
                     </button>
                 </div>
+                <div class="quality-toolbar">
+                    <div class="quality-group">
+                        <label for="cbSearchAudioQuality" class="quality-label"><i class="fas fa-music"></i> Audio:</label>
+                        <select id="cbSearchAudioQuality" class="cb-select quality-select" aria-label="Calidad de audio de búsqueda">
+                            <option value="320" selected>320 kbps · Máxima</option>
+                            <option value="192">192 kbps · Alta</option>
+                            <option value="128">128 kbps · Estándar</option>
+                        </select>
+                    </div>
+                    <div class="quality-group hidden" id="cbSearchVideoQualityGroup">
+                        <label for="cbSearchVideoQuality" class="quality-label"><i class="fas fa-video"></i> Video:</label>
+                        <select id="cbSearchVideoQuality" class="cb-select quality-select" aria-label="Calidad de video de búsqueda">
+                            <option value="2160p">2160p · 4K</option>
+                            <option value="1440p">1440p · 2K</option>
+                            <option value="1080p">1080p · Full HD</option>
+                            <option value="720p" selected>720p · HD</option>
+                            <option value="480p">480p · SD</option>
+                            <option value="360p">360p</option>
+                            <option value="240p">240p</option>
+                            <option value="144p">144p</option>
+                        </select>
+                    </div>
+                </div>
                 <div class="feature-chips">
                     <span class="chip"><i class="fas fa-play"></i> Vista previa de audio</span>
                     <span class="chip"><i class="fas fa-bolt"></i> Descarga directa en 1 clic</span>
-                    <span class="chip"><i class="fas fa-film"></i> MP3 y MP4 en YouTube</span>
+                    <span class="chip"><i class="fas fa-sliders"></i> Selector de calidad MP3 y MP4</span>
                 </div>
             </div>
             <div id="cbSearchStatus" class="cb-status"></div>
@@ -233,12 +333,17 @@
                         <option value="ytmp3">MP3 Audio</option>
                         <option value="ytmp4">MP4 Video</option>
                     </select>
+                    <select id="cbYtQuality" class="cb-select" aria-label="Calidad de descarga">
+                        <option value="320" selected>320 kbps</option>
+                        <option value="192">192 kbps</option>
+                        <option value="128">128 kbps</option>
+                    </select>
                     <button id="cbUrlBtn" class="btn-search">
                         <i class="fas fa-arrow-down btn-icon"></i> <span>Obtener</span>
                     </button>
                 </div>
                 <div class="feature-chips">
-                    <span class="chip"><i class="fab fa-youtube"></i> YouTube & Shorts</span>
+                    <span class="chip"><i class="fab fa-youtube"></i> YouTube 144p–4K & 128–320 kbps</span>
                     <span class="chip"><i class="fab fa-deezer"></i> Deezer Tracks</span>
                     <span class="chip"><i class="fab fa-apple"></i> Apple Music MP3/M4A</span>
                 </div>
@@ -296,8 +401,9 @@
         <p>&copy; 2026 Diseñado y desarrollado por <a href="https://github.com/vapory98ds" target="_blank" rel="noopener" class="footer-link">Xavi Sontay</a> · X's Engine</p>
     </footer>
 
-    <script src="script.js?v=6"></script>
-    <script src="xs.js?v=6"></script>
+    <script src="script.js?v=8"></script>
+    <script src="xs.js?v=8"></script>
+    <script src="banner-particles.js?v=3"></script>
     <script>
         // Generador de partículas luminosas variadas
         const particlesContainer = document.getElementById('particles');

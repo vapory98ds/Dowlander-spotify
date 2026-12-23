@@ -18,6 +18,48 @@
             setTimeout(() => el.remove(), 300);
         }, 3600);
     }
+    window.xsToast = showToast;
+
+    // ---------- Opciones de calidad de Audio y Video ----------
+    const AUDIO_QUALITIES = [
+        { value: '320', label: '320 kbps', short: '320 kbps' },
+        { value: '192', label: '192 kbps', short: '192 kbps' },
+        { value: '128', label: '128 kbps', short: '128 kbps' }
+    ];
+    const VIDEO_QUALITIES = [
+        { value: '2160p', label: '2160p 4K', short: '4K' },
+        { value: '1440p', label: '1440p 2K', short: '2K' },
+        { value: '1080p', label: '1080p FHD', short: 'FHD' },
+        { value: '720p', label: '720p HD', short: 'HD' },
+        { value: '480p', label: '480p SD', short: 'SD' },
+        { value: '360p', label: '360p', short: '360p' },
+        { value: '240p', label: '240p', short: '240p' },
+        { value: '144p', label: '144p', short: '144p' }
+    ];
+    const VIDEO_BADGE = {
+        '2160p': '4K', '1440p': '2K', '1080p': 'FHD', '720p': 'HD', '480p': 'SD'
+    };
+
+    function syncUrlQualitySelect() {
+        const fmt = $('cbYtFormat')?.value || 'ytmp3';
+        const qSel = $('cbYtQuality');
+        if (!qSel) return;
+        const list = fmt === 'ytmp4' ? VIDEO_QUALITIES : AUDIO_QUALITIES;
+        const defVal = fmt === 'ytmp4' ? '720p' : '320';
+        qSel.innerHTML = list.map(q =>
+            `<option value="${q.value}"${q.value === defVal ? ' selected' : ''}>${esc(q.label)}</option>`
+        ).join('');
+    }
+    $('cbYtFormat')?.addEventListener('change', syncUrlQualitySelect);
+    syncUrlQualitySelect();
+
+    function syncSearchQualityVisibility() {
+        const src = $('cbSource')?.value || 'spotify';
+        const vg = $('cbSearchVideoQualityGroup');
+        if (vg) vg.classList.toggle('hidden', src !== 'youtube');
+    }
+    $('cbSource')?.addEventListener('change', syncSearchQualityVisibility);
+    syncSearchQualityVisibility();
 
     // ---------- Loader visual reutilizable ----------
     function renderWaveLoader(label) {
@@ -175,30 +217,49 @@
         });
     });
 
-    // ---------- Resolución de música / YouTube ----------
-    async function resolveMusicDownload(url, ytFormat = 'ytmp3') {
+    // ---------- Resolución de música / YouTube con selector de calidad ----------
+    async function resolveMusicDownload(url, ytFormat = 'ytmp3', quality = null) {
         const src = detectSource(url);
         if (!src || src === 'tiktok' || src === 'instagram') {
             throw new Error('Enlace no reconocido para música (usa Spotify, YouTube, Deezer o Apple Music)');
         }
         const endpoint = src === 'youtube' ? `descargas/${ytFormat}` : `descargas/${src}`;
-        const { resultado: r } = await xsApi(endpoint, { url });
+        const params = { url };
+        const isMp4 = src === 'youtube' && ytFormat === 'ytmp4';
+
+        if (isMp4) {
+            params.calidad = quality || '720p';
+        } else if (src === 'youtube' || src === 'deezer' || src === 'applemusic') {
+            if (quality) params.bitrate = quality;
+        }
+
+        const { resultado: r } = await xsApi(endpoint, params);
         const base = cleanName(`${r.artista || r.canal || ''}${(r.artista || r.canal) ? ' - ' : ''}${r.titulo || 'audio'}`);
         const files = [];
+        const selectedQuality = isMp4
+            ? (r.calidad || params.calidad || '720p')
+            : (r.bitrate ? `${r.bitrate} kbps` : (params.bitrate ? `${params.bitrate} kbps` : ''));
+
         if (r.dlurl) {
-            const isMp4 = src === 'youtube' && ytFormat === 'ytmp4';
+            const sizePart = r.tamano ? ` · ${r.tamano}` : '';
+            const qSuffix = isMp4
+                ? ` [${selectedQuality}]`
+                : (r.bitrate ? ` [${r.bitrate}kbps]` : '');
             files.push({
-                label: isMp4 ? `Video MP4 ${r.calidad || ''}`.trim() : 'Audio MP3',
+                label: isMp4
+                    ? `Video MP4 · ${selectedQuality}${sizePart}`
+                    : `Audio MP3${selectedQuality ? ` · ${selectedQuality}` : ''}${sizePart}`,
                 icon: isMp4 ? 'fa-video' : 'fa-music',
                 dlurl: r.dlurl,
-                name: `${base}.${isMp4 ? 'mp4' : 'mp3'}`
+                name: `${base}${qSuffix}.${isMp4 ? 'mp4' : 'mp3'}`,
+                quality: selectedQuality
             });
         }
         if (r.m4a) {
             files.push({ label: 'Original M4A', icon: 'fa-compact-disc', dlurl: r.m4a, name: `${base}.m4a` });
         }
         if (!files.length) throw new Error('No se recibió archivo descargable para este enlace');
-        return { info: r, files, src };
+        return { info: r, files, src, format: isMp4 ? 'ytmp4' : 'ytmp3', selectedQuality };
     }
 
     // ---------- Resolución de TikTok e Instagram (con doble motor en TikTok) ----------
@@ -387,14 +448,18 @@
 
             $('cbResults').querySelectorAll('button').forEach(b => b.addEventListener('click', async () => {
                 const it = items[b.dataset.i];
+                const fmt = b.dataset.f;
+                const chosenQuality = fmt === 'ytmp4'
+                    ? ($('cbSearchVideoQuality')?.value || '720p')
+                    : ($('cbSearchAudioQuality')?.value || '320');
                 const old = b.innerHTML;
                 b.disabled = true;
                 b.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
                 try {
-                    const { files } = await resolveMusicDownload(it.url, b.dataset.f);
+                    const { files } = await resolveMusicDownload(it.url, fmt, chosenQuality);
                     triggerDownload(files[0].dlurl, files[0].name);
                     b.innerHTML = '<i class="fas fa-check"></i> Listo';
-                    showToast(`Descargando: ${it.titulo}`, 'success');
+                    showToast(`Descargando (${chosenQuality}): ${it.titulo}`, 'success');
                 } catch (e) {
                     showToast(e.message, 'error');
                     b.innerHTML = old;
@@ -412,6 +477,93 @@
     $('cbQuery')?.addEventListener('keydown', e => e.key === 'Enter' && doSearch());
 
     // ---------- Pestaña 4: YouTube / Deezer / Apple Music por enlace ----------
+    function renderUrlResultCard(url, result, knownVideoQualities = null) {
+        const { info, files, src, format, selectedQuality } = result;
+        const img = thumbLink(info.imagen || info.miniatura || '');
+        const videoList = Array.isArray(knownVideoQualities) && knownVideoQualities.length
+            ? knownVideoQualities
+            : (Array.isArray(info.calidades) && info.calidades.length ? info.calidades : VIDEO_QUALITIES.map(v => v.value));
+        const audioList = (Array.isArray(info.bitrates) && info.bitrates.length
+            ? info.bitrates.map(String)
+            : AUDIO_QUALITIES.map(a => a.value));
+
+        const activeVideoQ = format === 'ytmp4' ? String(info.calidad || selectedQuality || '') : '';
+        const activeAudioQ = format === 'ytmp3' ? String(info.bitrate || '').trim() : '';
+
+        const videoChipsHtml = src === 'youtube' ? `
+            <div class="quality-panel-group">
+                <span class="qp-title"><i class="fas fa-video"></i> Calidades de Video disponibles</span>
+                <div class="qp-chips">
+                    ${videoList.map(q => {
+                        const badge = VIDEO_BADGE[q] ? ` <small>${VIDEO_BADGE[q]}</small>` : '';
+                        const isActive = activeVideoQ === q;
+                        return `<button type="button" class="qp-chip${isActive ? ' active' : ''}" data-fmt="ytmp4" data-q="${esc(q)}">${esc(q)}${badge}</button>`;
+                    }).join('')}
+                </div>
+            </div>` : '';
+
+        const audioChipsHtml = (src === 'youtube' || src === 'deezer' || src === 'applemusic') ? `
+            <div class="quality-panel-group">
+                <span class="qp-title"><i class="fas fa-headphones"></i> Calidades de Audio disponibles</span>
+                <div class="qp-chips">
+                    ${audioList.map(br => {
+                        const isActive = activeAudioQ === String(br);
+                        return `<button type="button" class="qp-chip${isActive ? ' active' : ''}" data-fmt="ytmp3" data-q="${esc(br)}">${esc(br)} kbps</button>`;
+                    }).join('')}
+                </div>
+            </div>` : '';
+
+        const qualityPanelHtml = (videoChipsHtml || audioChipsHtml)
+            ? `<div class="quality-panel">${videoChipsHtml}${audioChipsHtml}</div>`
+            : '';
+
+        $('cbUrlResult').innerHTML = `
+            <div class="cb-result-wrap">
+                <div class="cb-item cb-big">
+                    ${img ? `<img src="${esc(img)}" alt="">` : ''}
+                    <div class="cb-meta">
+                        <strong>${esc(info.titulo)}</strong>
+                        <span>${esc(info.artista || info.canal || '')}${info.duracion ? ' · ' + esc(info.duracion) : ''}</span>
+                        <div class="cb-meta-pills">
+                            ${selectedQuality ? `<span class="cb-q-badge"><i class="fas ${format === 'ytmp4' ? 'fa-video' : 'fa-music'}"></i> ${esc(selectedQuality)}</span>` : ''}
+                            ${info.tamano ? `<span class="cb-q-badge cb-size-badge"><i class="fas fa-hard-drive"></i> ${esc(info.tamano)}</span>` : ''}
+                            ${info.vence_en_minutos ? `<span class="cb-q-badge"><i class="fas fa-clock"></i> ${esc(info.vence_en_minutos)} min</span>` : ''}
+                        </div>
+                    </div>
+                    <div class="cb-actions">
+                        ${files.map(f => `<a class="cb-btn" href="${fileLink(f.dlurl, f.name)}" download="${esc(f.name)}"><i class="fas ${f.icon}"></i> ${esc(f.label)}</a>`).join('')}
+                    </div>
+                </div>
+                ${qualityPanelHtml}
+            </div>`;
+
+        $('cbUrlResult').querySelectorAll('.qp-chip').forEach(chip => {
+            chip.addEventListener('click', async () => {
+                const fmt = chip.dataset.fmt;
+                const q = chip.dataset.q;
+                const allChips = $('cbUrlResult').querySelectorAll('.qp-chip');
+                allChips.forEach(c => c.disabled = true);
+                const oldHtml = chip.innerHTML;
+                chip.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ${esc(q)}`;
+                $('cbUrlStatus').innerHTML = renderWaveLoader(`Preparando ${fmt === 'ytmp4' ? `video ${q}` : `audio ${q} kbps`}...`);
+                try {
+                    const nextResult = await resolveMusicDownload(url, fmt, q);
+                    $('cbUrlStatus').innerHTML = '';
+                    const mergedVideoQualities = (Array.isArray(nextResult.info.calidades) && nextResult.info.calidades.length)
+                        ? nextResult.info.calidades
+                        : videoList;
+                    renderUrlResultCard(url, nextResult, mergedVideoQualities);
+                    showToast(`Listo en ${fmt === 'ytmp4' ? q : `${q} kbps`}${nextResult.info.tamano ? ` (${nextResult.info.tamano})` : ''}`, 'success');
+                } catch (e) {
+                    chip.innerHTML = oldHtml;
+                    allChips.forEach(c => c.disabled = false);
+                    $('cbUrlStatus').innerHTML = `<span class="cb-err"><i class="fas fa-triangle-exclamation"></i> ${esc(e.message)}</span>`;
+                    showToast(e.message, 'error');
+                }
+            });
+        });
+    }
+
     async function doUrl() {
         const rawInput = $('cbUrl').value.trim();
         const url = extractUrl(rawInput);
@@ -430,26 +582,16 @@
 
         const btn = $('cbUrlBtn');
         btn.disabled = true;
-        $('cbUrlStatus').innerHTML = renderWaveLoader('Preparando enlace de descarga...');
+        const fmt = $('cbYtFormat').value;
+        const q = $('cbYtQuality')?.value || (fmt === 'ytmp4' ? '720p' : '320');
+        $('cbUrlStatus').innerHTML = renderWaveLoader(`Preparando ${fmt === 'ytmp4' ? `video ${q}` : `audio ${q} kbps`}...`);
         $('cbUrlResult').innerHTML = '';
 
         try {
-            const { info, files } = await resolveMusicDownload(url, $('cbYtFormat').value);
+            const result = await resolveMusicDownload(url, fmt, q);
             $('cbUrlStatus').innerHTML = '';
-            const img = thumbLink(info.imagen || info.miniatura || '');
-            $('cbUrlResult').innerHTML = `
-                <div class="cb-item cb-big">
-                    ${img ? `<img src="${esc(img)}" alt="">` : ''}
-                    <div class="cb-meta">
-                        <strong>${esc(info.titulo)}</strong>
-                        <span>${esc(info.artista || info.canal || '')}${info.duracion ? ' · ' + esc(info.duracion) : ''}</span>
-                        ${info.vence_en_minutos ? `<small><i class="fas fa-clock"></i> Enlace activo por ${esc(info.vence_en_minutos)} min</small>` : ''}
-                    </div>
-                    <div class="cb-actions">
-                        ${files.map(f => `<a class="cb-btn" href="${fileLink(f.dlurl, f.name)}" download="${esc(f.name)}"><i class="fas ${f.icon}"></i> ${esc(f.label)}</a>`).join('')}
-                    </div>
-                </div>`;
-            showToast('¡Archivo listo para descargar!', 'success');
+            renderUrlResultCard(url, result, result.info.calidades || null);
+            showToast('¡Archivo listo! Puedes cambiar de calidad abajo.', 'success');
         } catch (e) {
             $('cbUrlStatus').innerHTML = `<span class="cb-err"><i class="fas fa-triangle-exclamation"></i> ${esc(e.message)}</span>`;
             showToast(e.message, 'error');

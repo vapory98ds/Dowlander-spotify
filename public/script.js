@@ -109,9 +109,16 @@ async function startDownload() {
     }
 }
 
+function getSelectedSpotifyBitrate() {
+    const sel = document.getElementById('spotifyAudioQuality');
+    const val = parseInt(sel ? sel.value : '320', 10);
+    return [128, 192, 320].includes(val) ? val : 320;
+}
+
 async function downloadTrack() {
     const statusMsg = document.getElementById('statusMsg');
-    statusMsg.innerText = "⏳ Iniciando descarga...";
+    const bitrate = getSelectedSpotifyBitrate();
+    statusMsg.innerText = `⏳ Iniciando descarga (${bitrate} kbps)...`;
     statusMsg.className = 'status';
 
     const visualColumn = document.getElementById('visualStatusColumn');
@@ -143,32 +150,34 @@ async function downloadTrack() {
     }, 300);
 
     // ===== RUTA TURBO: enlace directo + descarga nativa del navegador =====
-    try {
-        statusMsg.innerText = "⚡ Preparando descarga turbo...";
-        const spUrl = `https://open.spotify.com/track/${currentData.id}`;
-        const r = await fetch(`${API_BASE}/api/xs/descargas/spotify?url=${encodeURIComponent(spUrl)}`);
-        const data = await r.json();
-        const dlurl = data?.resultado?.dlurl;
-        if (!r.ok || !dlurl) throw new Error('turbo no disponible');
+    if (bitrate <= 128) {
+        try {
+            statusMsg.innerText = "⚡ Preparando descarga turbo (128 kbps)...";
+            const spUrl = `https://open.spotify.com/track/${currentData.id}`;
+            const r = await fetch(`${API_BASE}/api/xs/descargas/spotify?url=${encodeURIComponent(spUrl)}`);
+            const data = await r.json();
+            const dlurl = data?.resultado?.dlurl;
+            if (!r.ok || !dlurl) throw new Error('turbo no disponible');
 
-        const name = `${currentData.artist} - ${currentData.name}.mp3`;
-        const a = document.createElement('a');
-        a.href = `${API_BASE}/api/xs-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+            const name = `${currentData.artist} - ${currentData.name} [128kbps].mp3`;
+            const a = document.createElement('a');
+            a.href = `${API_BASE}/api/xs-file?url=${encodeURIComponent(dlurl)}&name=${encodeURIComponent(name)}`;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
 
-        clearInterval(progressInterval);
-        setBarProgress(100);
-        visualDownloading.style.display = 'none';
-        visualFinished.style.display = 'flex';
-        statusMsg.innerText = "✅ ¡Descarga iniciada! Revísala en tu navegador";
-        statusMsg.className = 'status success';
-        return;
-    } catch (e) {
-        console.warn('Turbo falló, usando motor de respaldo:', e.message);
-        statusMsg.innerText = "🔄 Usando motor de respaldo...";
+            clearInterval(progressInterval);
+            setBarProgress(100);
+            visualDownloading.style.display = 'none';
+            visualFinished.style.display = 'flex';
+            statusMsg.innerText = "✅ ¡Descarga iniciada (128 kbps)! Revísala en tu navegador";
+            statusMsg.className = 'status success';
+            return;
+        } catch (e) {
+            console.warn('Turbo falló, usando motor de respaldo:', e.message);
+            statusMsg.innerText = "🔄 Usando motor de respaldo...";
+        }
     }
 
     try {
@@ -179,7 +188,8 @@ async function downloadTrack() {
                 id: currentData.id,
                 name: currentData.name,
                 artist: currentData.artist,
-                image: currentData.image || ''
+                image: currentData.image || '',
+                bitrate
             })
         });
 
@@ -268,13 +278,17 @@ async function downloadAlbum() {
     }, 1000);
 
     try {
-        statusMsg.innerText = "⏳ Preparando álbum...";
+        const bitrate = getSelectedSpotifyBitrate();
+        statusMsg.innerText = `⏳ Preparando álbum (${bitrate} kbps)...`;
         
         // Step 1: Start album download
         const startResponse = await fetch(`${API_BASE}/api/start-album-download`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(currentData)
+            body: JSON.stringify({
+                ...currentData,
+                bitrate
+            })
         });
 
         if (!startResponse.ok) throw new Error('Error al iniciar descarga del álbum');
