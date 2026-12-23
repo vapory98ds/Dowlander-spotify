@@ -118,12 +118,15 @@ function createSemaphore(max) {
 }
 
 // Límites seguros para instancias tipo Render (evita OOM y bloqueos 429)
-const MAX_GLOBAL_DOWNLOADS = parseInt(process.env.MAX_GLOBAL_DOWNLOADS || '6', 10);
+const MAX_GLOBAL_DOWNLOADS = parseInt(process.env.MAX_GLOBAL_DOWNLOADS || '8', 10);
 const MAX_YTDLP_PROCS = parseInt(process.env.MAX_YTDLP_PROCS || '2', 10);
-const ALBUM_CONCURRENCY = parseInt(process.env.ALBUM_CONCURRENCY || '4', 10);
+const ALBUM_CONCURRENCY = parseInt(process.env.ALBUM_CONCURRENCY || '6', 10);
 const MAX_ALBUM_TRACKS = parseInt(process.env.MAX_ALBUM_TRACKS || '100', 10);
 const MAX_ACTIVE_ALBUMS = parseInt(process.env.MAX_ACTIVE_ALBUMS || '8', 10);
 const SESSION_TTL_MS = 20 * 60 * 1000; // 20 min
+
+// Circuit breaker breve para upstream de Spotify si devuelve 403/502 (acelera álbumes y playlists)
+let spotifyUpstreamDownUntil = 0;
 
 const globalDownloadSem = createSemaphore(MAX_GLOBAL_DOWNLOADS);
 const ytDlpSem = createSemaphore(MAX_YTDLP_PROCS);
@@ -398,13 +401,13 @@ async function downloadAudio(trackId, trackName, trackArtist, outputPath, sessio
             return true;
         };
 
-        // INTENTO 0: X's API directo de Spotify (solo si pidieron 128 kbps, timeout rápido)
-        if (trackId && targetBitrate <= 128) {
+        // INTENTO 0: X's API directo de Spotify (solo si pidieron 128 kbps y el circuito no está abierto)
+        if (trackId && targetBitrate <= 128 && Date.now() > spotifyUpstreamDownUntil) {
             try {
                 setStatus("Descargando (X's Turbo)...");
                 const api = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
                     params: { url: `https://open.spotify.com/track/${trackId}` },
-                    timeout: 12000,
+                    timeout: 10000,
                     validateStatus: () => true
                 });
                 const dlurl = api.data?.resultado?.dlurl;
@@ -414,6 +417,9 @@ async function downloadAudio(trackId, trackName, trackArtist, outputPath, sessio
                     if (st && st.size > 200000) return outputPath;
                     await safeUnlink(outputPath);
                 } else {
+                    if (api.status >= 500 || api.status === 403) {
+                        spotifyUpstreamDownUntil = Date.now() + 2 * 60 * 1000;
+                    }
                     log(`[XS Spotify Skip] HTTP ${api.status}`);
                 }
             } catch (e) {
@@ -422,27 +428,35 @@ async function downloadAudio(trackId, trackName, trackArtist, outputPath, sessio
             }
         }
 
-        // INTENTO 0.5: YouTube Turbo API con bitrate exacto (128 / 192 / 320 kbps)
+        // INTENTO 0.5: YouTube Turbo API con bitrate exacto (128 / 192 / 320 kbps) y reintento rápido
         try {
             setStatus(`Preparando audio (${targetBitrate} kbps)...`);
             const cleanTitle = String(trackName || '').replace(/\s*\([^)]*feat\.?[^)]*\)/gi, '').trim() || trackName;
             const ytRes = await ytSearch(`${trackArtist} - ${cleanTitle} official audio`);
             const bestVideo = pickBestYouTubeMatch(ytRes?.videos, { titulo: trackName, artista: trackArtist });
             if (bestVideo) {
-                const ytDl = await httpClient.get(`${XS_BASE}/api/descargas/ytmp3`, {
-                    params: { url: bestVideo.url, bitrate: targetBitrate },
-                    timeout: 35000,
-                    validateStatus: () => true
-                });
-                const dlurl = ytDl.data?.resultado?.dlurl;
-                if (ytDl.status === 200 && dlurl) {
-                    await streamUrlToFile(dlurl, outputPath, 120000);
-                    const st = await fsp.stat(outputPath).catch(() => null);
-                    if (st && st.size > 150000) {
-                        log(`[YT-API] ✔ Audio OK (${targetBitrate}kbps): ${bestVideo.title}`);
-                        return outputPath;
+                for (let attempt = 1; attempt <= 2; attempt++) {
+                    try {
+                        const ytDl = await httpClient.get(`${XS_BASE}/api/descargas/ytmp3`, {
+                            params: { url: bestVideo.url, bitrate: targetBitrate },
+                            timeout: 35000,
+                            validateStatus: () => true
+                        });
+                        const dlurl = ytDl.data?.resultado?.dlurl;
+                        if (ytDl.status === 200 && dlurl) {
+                            await streamUrlToFile(dlurl, outputPath, 120000);
+                            const st = await fsp.stat(outputPath).catch(() => null);
+                            if (st && st.size > 150000) {
+                                log(`[YT-API] ✔ Audio OK (${targetBitrate}kbps): ${bestVideo.title}`);
+                                return outputPath;
+                            }
+                            await safeUnlink(outputPath);
+                        }
+                    } catch (innerErr) {
+                        await safeUnlink(outputPath);
+                        if (attempt === 1) await sleep(800);
+                        else log(`[YT-API Retry Fail] ${innerErr.message}`);
                     }
-                    await safeUnlink(outputPath);
                 }
             }
         } catch (e) {
@@ -921,6 +935,7 @@ app.get('/api/album-progress/:sessionId', (req, res) => {
     });
 
     let lastSent = 0;
+    let ticks = 0;
     const sendSafe = (payload) => {
         if (!res.writableEnded && !res.destroyed) {
             try { res.write(`data: ${JSON.stringify(payload)}\n\n`); } catch (_) {}
@@ -932,6 +947,7 @@ app.get('/api/album-progress/:sessionId', (req, res) => {
             clearInterval(interval);
             return;
         }
+        ticks++;
         while (lastSent < session.progress.length) {
             const p = session.progress[lastSent];
             sendSafe({ type: 'track', ...p, completed: lastSent + 1, total: session.total });
@@ -942,10 +958,25 @@ app.get('/api/album-progress/:sessionId', (req, res) => {
             sendSafe({ type: 'done', status: session.status, completed: session.completed, total: session.total });
             clearInterval(interval);
             try { res.end(); } catch (_) {}
+        } else if (ticks % 20 === 0) {
+            // Keepalive cada ~9s para evitar que proxies (Render/Cloudflare) cierren el SSE inactivo
+            try { res.write(': keepalive\n\n'); } catch (_) {}
         }
     }, 450);
 
     req.on('close', () => clearInterval(interval));
+});
+
+app.get('/api/album-status/:sessionId', (req, res) => {
+    const session = albumSessions[req.params.sessionId];
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    res.json({
+        status: session.status,
+        completed: session.completed,
+        total: session.total,
+        zipReady: Boolean(session.zipReady),
+        progress: session.progress
+    });
 });
 
 app.get('/api/download-album-zip/:sessionId', (req, res) => {
@@ -960,7 +991,7 @@ app.get('/api/download-album-zip/:sessionId', (req, res) => {
     res.download(session.zipPath, zipDownloadName, () => {
         const zp = session.zipPath;
         delete albumSessions[sessionId];
-        setTimeout(() => { safeUnlink(zp); }, 5000);
+        setTimeout(() => { safeUnlink(zp); }, 30000);
     });
 });
 
@@ -1355,11 +1386,11 @@ async function handleSpotifyDownload(rawUrl, rawBitrate) {
     const targetBitrate = normalizeBitrate(rawBitrate, 320);
 
     // Si pidieron 128 kbps (o no especificaron bitrate), intentamos upstream rápido primero
-    if (!rawBitrate || targetBitrate <= 128) {
+    if ((!rawBitrate || targetBitrate <= 128) && Date.now() > spotifyUpstreamDownUntil) {
         try {
             const upstream = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
                 params: { url: cleanUrl },
-                timeout: 10000,
+                timeout: 8000,
                 validateStatus: () => true
             });
             if (upstream.status === 200 && upstream.data?.ok && upstream.data?.resultado?.dlurl) {
@@ -1368,6 +1399,9 @@ async function handleSpotifyDownload(rawUrl, rawBitrate) {
                     upstream.data.resultado.bitrates = [320, 192, 128];
                 }
                 return { status: 200, data: upstream.data };
+            }
+            if (upstream.status >= 500 || upstream.status === 403) {
+                spotifyUpstreamDownUntil = Date.now() + 2 * 60 * 1000;
             }
             log(`[XS-Spotify] Upstream omitido (HTTP ${upstream.status}), usando motor de calidades...`);
         } catch (e) {
@@ -1417,12 +1451,12 @@ async function resolveExternalAudioUrl(meta, bitrate = 128, skipSpotifyUpstream 
     const query = `${meta.artista} ${cleanTitle}`.trim();
     const targetBitrate = normalizeBitrate(bitrate, 128);
 
-    // Estrategia 1: Buscar pista equivalente en Spotify y usar descargas/spotify
-    if (!skipSpotifyUpstream && targetBitrate <= 128) {
+    // Estrategia 1: Buscar pista equivalente en Spotify y usar descargas/spotify (si el circuito está sano)
+    if (!skipSpotifyUpstream && targetBitrate <= 128 && Date.now() > spotifyUpstreamDownUntil) {
         try {
             const spSearch = await httpClient.get(`${XS_BASE}/api/buscar/spotify`, {
                 params: { q: query },
-                timeout: 15000,
+                timeout: 10000,
                 validateStatus: () => true
             });
             const bestMatch = pickBestSpotifyMatch(spSearch.data?.resultados, meta);
@@ -1430,7 +1464,7 @@ async function resolveExternalAudioUrl(meta, bitrate = 128, skipSpotifyUpstream 
                 for (let attempt = 1; attempt <= 2; attempt++) {
                     const spDl = await httpClient.get(`${XS_BASE}/api/descargas/spotify`, {
                         params: { url: bestMatch.url },
-                        timeout: 30000,
+                        timeout: 10000,
                         validateStatus: () => true
                     });
                     if (spDl.status === 429 && attempt === 1) {
@@ -1441,6 +1475,9 @@ async function resolveExternalAudioUrl(meta, bitrate = 128, skipSpotifyUpstream 
                     if (spDl.status === 200 && dlurl) {
                         log(`[XS-Repair] Resuelto vía Spotify (${bestMatch.titulo} - ${bestMatch.artista})`);
                         return { dlurl, bitrate: targetBitrate };
+                    }
+                    if (spDl.status >= 500 || spDl.status === 403) {
+                        spotifyUpstreamDownUntil = Date.now() + 2 * 60 * 1000;
                     }
                     break;
                 }

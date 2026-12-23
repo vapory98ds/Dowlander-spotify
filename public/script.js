@@ -297,36 +297,64 @@ async function downloadAlbum() {
         const { sessionId, total } = await startResponse.json();
         statusMsg.innerText = "🎶 Descargando tracks...";
 
-        // Step 2: Listen for progress via SSE
+        // Step 2: Listen for progress via SSE with automatic polling fallback
+        const applyTrackEvent = (data) => {
+            const li = document.getElementById(`track-${data.index}`);
+            const statusIcon = document.getElementById(`status-${data.index}`);
+            if (li && statusIcon) {
+                if (data.success) {
+                    li.classList.add('downloaded');
+                    statusIcon.className = 'track-status success';
+                    statusIcon.innerText = '✅';
+                } else {
+                    li.classList.add('failed');
+                    statusIcon.className = 'track-status error';
+                    statusIcon.innerText = '❌';
+                }
+                li.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            const realPct = (data.completed / total) * 90;
+            if (realPct > progress) setBarProgress(realPct);
+        };
+
         await new Promise((resolve, reject) => {
             const eventSource = new EventSource(`${API_BASE}/api/album-progress/${sessionId}`);
+            let settled = false;
+            let errCount = 0;
+
+            const startPollingFallback = () => {
+                const poll = setInterval(async () => {
+                    if (settled) { clearInterval(poll); return; }
+                    try {
+                        const r = await fetch(`${API_BASE}/api/album-status/${sessionId}`);
+                        if (!r.ok) return;
+                        const st = await r.json();
+                        if (Array.isArray(st.progress)) {
+                            st.progress.forEach((p, idx) => {
+                                applyTrackEvent({ ...p, completed: idx + 1 });
+                            });
+                        }
+                        if (st.status === 'done' && st.zipReady) {
+                            settled = true;
+                            clearInterval(poll);
+                            resolve();
+                        } else if (st.status === 'error') {
+                            settled = true;
+                            clearInterval(poll);
+                            reject(new Error('Error procesando álbum'));
+                        }
+                    } catch (_) {}
+                }, 2500);
+            };
 
             eventSource.onmessage = (event) => {
+                errCount = 0;
                 const data = JSON.parse(event.data);
-
                 if (data.type === 'track') {
-                    // Actualizar iconos de la lista
-                    const li = document.getElementById(`track-${data.index}`);
-                    const statusIcon = document.getElementById(`status-${data.index}`);
-                    if (li && statusIcon) {
-                        if (data.success) {
-                            li.classList.add('downloaded');
-                            statusIcon.className = 'track-status success';
-                            statusIcon.innerText = '✅';
-                        } else {
-                            li.classList.add('failed');
-                            statusIcon.className = 'track-status error';
-                            statusIcon.innerText = '❌';
-                        }
-                        li.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                    }
-
-                    // Sincronizar barra con el progreso real de tracks si es mayor al progreso animado
-                    const realPct = (data.completed / total) * 90;
-                    if (realPct > progress) setBarProgress(realPct);
+                    applyTrackEvent(data);
                 }
-
                 if (data.type === 'done') {
+                    settled = true;
                     eventSource.close();
                     if (data.status === 'done') resolve();
                     else reject(new Error('Error procesando álbum'));
@@ -334,26 +362,32 @@ async function downloadAlbum() {
             };
 
             eventSource.onerror = () => {
-                eventSource.close();
-                reject(new Error('Conexión perdida con el servidor'));
+                errCount++;
+                if (errCount >= 2 && !settled) {
+                    eventSource.close();
+                    startPollingFallback();
+                }
             };
         });
 
         clearInterval(progressInterval);
         setBarProgress(95);
-        statusMsg.innerText = "📦 Creando archivo ZIP...";
+        statusMsg.innerText = "📦 Descargando archivo ZIP...";
 
-        const zipResponse = await fetch(`${API_BASE}/api/download-album-zip/${sessionId}`);
-        if (!zipResponse.ok) throw new Error('Error descargando ZIP');
-
-        const blob = await zipResponse.blob();
-        triggerDownload(blob, `${currentData.name}.zip`);
+        // Descarga nativa por streaming (evita cargar ZIPs grandes en la RAM del navegador)
+        const zipName = `${currentData.name || 'Album'} [${bitrate}kbps].zip`;
+        const a = document.createElement('a');
+        a.href = `${API_BASE}/api/download-album-zip/${sessionId}`;
+        a.download = zipName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
 
         setBarProgress(100);
         visualDownloading.style.display = 'none';
         visualFinished.style.display = 'flex';
 
-        statusMsg.innerText = "✅ ¡Álbum completado!";
+        statusMsg.innerText = `✅ ¡Álbum completado (${bitrate} kbps)! Revisa tus descargas`;
         statusMsg.className = 'status success';
     } catch (e) {
         clearInterval(progressInterval);
