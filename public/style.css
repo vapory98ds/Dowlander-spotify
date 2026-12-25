@@ -1945,7 +1945,9 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
     position: absolute;
     top: calc(100% + 10px);
     right: 0;
-    width: 268px;
+    width: 300px;
+    max-height: min(78vh, 580px);
+    overflow-y: auto;
     z-index: 200;
     display: flex;
     flex-direction: column;
@@ -2426,7 +2428,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
     }
 
     .banner-controls-popover {
-        width: min(268px, calc(100vw - 24px));
+        width: min(300px, calc(100vw - 24px));
     }
 
     .top-bar-right {
@@ -2460,4 +2462,196 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
     .quality-group .quality-select {
         flex: 1;
     }
+}
+
+/* ===== Apartados de Visitas en Tiempo Real y Soporte en la Tuerquita ===== */
+.banner-controls-popover::-webkit-scrollbar {
+    width: 5px;
+}
+.banner-controls-popover::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+}
+
+.bcp-section-divider {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.08);
+    margin: 2px 0;
+}
+
+.bcp-section {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.bcp-header-sub {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+.bcp-live-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(29, 185, 84, 0.16);
+    border: 1px solid rgba(29, 185, 84, 0.42);
+    color: #4ade80;
+    font-size: 0.62rem;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+}
+
+.bcp-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #4ade80;
+    box-shadow: 0 0 6px #4ade80;
+    animation: bcpPulse 1.5s infinite ease-in-out;
+}
+
+@keyframes bcpPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.8); }
+}
+
+.bcp-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+}
+
+.bcp-stat-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 8px 4px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bcp-stat-num {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: #d4e07c;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+}
+
+.bcp-stat-lbl {
+    font-size: 0.64rem;
+    color: #a1a1aa;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.bcp-support-dest {
+    margin: 0;
+    font-size: 0.72rem;
+    color: #a1a1aa;
+}
+
+.bcp-support-dest strong {
+    color: #e4e4e7;
+    font-weight: 600;
+}
+
+.bcp-support-form {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.bcp-input,
+.bcp-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #f4f4f5;
+    font-family: inherit;
+    font-size: 0.76rem;
+    outline: none;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.bcp-input:focus,
+.bcp-textarea:focus {
+    border-color: rgba(212, 224, 124, 0.6);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.bcp-textarea {
+    resize: vertical;
+    min-height: 62px;
+    max-height: 140px;
+}
+
+.bcp-send-btn {
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    border: none;
+    background: #d4e07c;
+    color: #111111;
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+}
+
+.bcp-send-btn:hover:not(:disabled) {
+    background: #c5d26a;
+}
+
+.bcp-send-btn:active:not(:disabled) {
+    transform: scale(0.98);
+}
+
+.bcp-send-btn:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
+.bcp-support-status {
+    font-size: 0.72rem;
+    line-height: 1.35;
+    padding: 7px 9px;
+    border-radius: 8px;
+}
+
+.bcp-support-status.hidden {
+    display: none;
+}
+
+.bcp-support-status.is-ok {
+    background: rgba(29, 185, 84, 0.15);
+    border: 1px solid rgba(29, 185, 84, 0.35);
+    color: #86efac;
+}
+
+.bcp-support-status.is-err {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+}
+
+.bcp-support-status a {
+    color: #d4e07c;
+    font-weight: 700;
+    text-decoration: underline;
 }

@@ -191,7 +191,7 @@ app.use('/api', (req, res, next) => {
 const rateBuckets = new Map();
 function createRateLimiter(windowMs, maxReqs, bucketName) {
     return (req, res, next) => {
-        if (req.path === '/health' || req.path.startsWith('/track-progress') || req.path.startsWith('/album-progress')) {
+        if (req.path === '/health' || req.path === '/visits/stream' || req.path.startsWith('/track-progress') || req.path.startsWith('/album-progress')) {
             return next();
         }
         const now = Date.now();
@@ -222,6 +222,7 @@ app.use('/api', createRateLimiter(60 * 1000, 100, 'api'));
 app.use('/api/xs/descargas', createRateLimiter(60 * 1000, 35, 'dl'));
 app.use('/api/start-track-download', createRateLimiter(60 * 1000, 20, 'trk'));
 app.use('/api/start-album-download', createRateLimiter(60 * 1000, 8, 'alb'));
+app.use('/api/support-email', createRateLimiter(10 * 60 * 1000, 5, 'sup'));
 
 app.use(express.static('public', {
     dotfiles: 'deny',
@@ -231,10 +232,243 @@ app.use(express.json({ limit: '1mb' }));
 
 // Global Request Logger
 app.use((req, res, next) => {
-    if (!req.url.startsWith('/api/track-progress') && !req.url.startsWith('/api/album-progress')) {
+    if (!req.url.startsWith('/api/track-progress') && !req.url.startsWith('/api/album-progress') && !req.url.startsWith('/api/visits/stream')) {
         log(`[Incoming] ${req.method} ${req.url}`);
     }
     next();
+});
+
+// ================== Estadísticas de visitas diarias en tiempo real ==================
+const DATA_DIR = path.join(__dirname, 'data');
+const VISITS_FILE = path.join(DATA_DIR, 'visits.json');
+const SUPPORT_LOG_FILE = path.join(DATA_DIR, 'support-messages.jsonl');
+const SUPPORT_EMAIL = 'studiosoportexs@gmail.com';
+
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+function getTodayDateKey() {
+    return new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD en hora local del servidor
+}
+
+function loadVisitsStore() {
+    try {
+        if (fs.existsSync(VISITS_FILE)) {
+            const raw = JSON.parse(fs.readFileSync(VISITS_FILE, 'utf8'));
+            if (raw && typeof raw === 'object') {
+                return {
+                    total: Number(raw.total) || 0,
+                    days: (raw.days && typeof raw.days === 'object') ? raw.days : {}
+                };
+            }
+        }
+    } catch (e) {
+        log(`[Visits] Error leyendo visits.json: ${e.message}`);
+    }
+    return { total: 0, days: {} };
+}
+
+const visitsStore = loadVisitsStore();
+const visitSseClients = new Set();
+let visitsSaveTimer = null;
+
+function scheduleVisitsSave() {
+    if (visitsSaveTimer) return;
+    visitsSaveTimer = setTimeout(async () => {
+        visitsSaveTimer = null;
+        try {
+            // Mantener solo los últimos 45 días para mantener el archivo ligero
+            const keys = Object.keys(visitsStore.days).sort();
+            if (keys.length > 45) {
+                for (const oldKey of keys.slice(0, keys.length - 45)) {
+                    delete visitsStore.days[oldKey];
+                }
+            }
+            await fsp.writeFile(VISITS_FILE, JSON.stringify(visitsStore, null, 2), 'utf8');
+        } catch (e) {
+            log(`[Visits] Error guardando visits.json: ${e.message}`);
+        }
+    }, 600);
+}
+
+function getVisitStatsPayload() {
+    const todayKey = getTodayDateKey();
+    return {
+        ok: true,
+        today: Number(visitsStore.days[todayKey]) || 0,
+        total: Number(visitsStore.total) || 0,
+        online: visitSseClients.size,
+        date: todayKey,
+        updatedAt: new Date().toISOString()
+    };
+}
+
+function broadcastVisitStats() {
+    if (visitSseClients.size === 0) return;
+    const payload = `data: ${JSON.stringify(getVisitStatsPayload())}\n\n`;
+    for (const clientRes of visitSseClients) {
+        try {
+            clientRes.write(payload);
+        } catch (_) {
+            visitSseClients.delete(clientRes);
+        }
+    }
+}
+
+app.get('/api/visits', (req, res) => {
+    res.json(getVisitStatsPayload());
+});
+
+app.post('/api/visits/hit', (req, res) => {
+    const todayKey = getTodayDateKey();
+    visitsStore.days[todayKey] = (Number(visitsStore.days[todayKey]) || 0) + 1;
+    visitsStore.total = (Number(visitsStore.total) || 0) + 1;
+    scheduleVisitsSave();
+    broadcastVisitStats();
+    res.json(getVisitStatsPayload());
+});
+
+app.get('/api/visits/stream', (req, res) => {
+    res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no'
+    });
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    visitSseClients.add(res);
+    broadcastVisitStats();
+
+    const keepalive = setInterval(() => {
+        try {
+            res.write(': keepalive\n\n');
+        } catch (_) {
+            clearInterval(keepalive);
+            visitSseClients.delete(res);
+        }
+    }, 25000);
+
+    req.on('close', () => {
+        clearInterval(keepalive);
+        visitSseClients.delete(res);
+        broadcastVisitStats();
+    });
+});
+
+// ================== Envío directo de sugerencias / dudas a soporte ==================
+app.post('/api/support-email', async (req, res) => {
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const cleanType = body.type === 'Duda' ? 'Duda' : 'Sugerencia';
+        const cleanName = String(body.senderName || '').trim().slice(0, 80);
+        const cleanEmail = String(body.senderEmail || '').trim().slice(0, 120);
+        const cleanMessage = String(body.message || '').trim().slice(0, 2000);
+
+        if (cleanMessage.length < 5) {
+            return res.status(400).json({ ok: false, error: 'Escribe un mensaje de al menos 5 caracteres.' });
+        }
+        if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+            return res.status(400).json({ ok: false, error: 'El correo ingresado no es válido.' });
+        }
+
+        const record = {
+            at: new Date().toISOString(),
+            type: cleanType,
+            name: cleanName || 'Anónimo',
+            email: cleanEmail || 'No proporcionado',
+            message: cleanMessage
+        };
+
+        try {
+            await fsp.appendFile(SUPPORT_LOG_FILE, JSON.stringify(record) + '\n', 'utf8');
+        } catch (logErr) {
+            log(`[Support] Error guardando respaldo local: ${logErr.message}`);
+        }
+
+        const originHeader = req.headers.origin || `http://${req.headers.host || 'localhost:3000'}`;
+        const subject = `[X's Studio · ${cleanType}] Nuevo mensaje de ${cleanName || 'un usuario'}`;
+
+        // 1. Si hay RESEND_API_KEY configurado, usar Resend
+        if (process.env.RESEND_API_KEY) {
+            await httpClient.post('https://api.resend.com/emails', {
+                from: process.env.RESEND_FROM || 'X\'s Studio <onboarding@resend.dev>',
+                to: [SUPPORT_EMAIL],
+                reply_to: cleanEmail || undefined,
+                subject,
+                text: `Tipo: ${cleanType}\nNombre: ${record.name}\nCorreo: ${record.email}\nFecha: ${record.at}\n\nMensaje:\n${cleanMessage}`
+            }, {
+                headers: {
+                    'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
+                    'Content-Type': 'application/json'
+                },
+                timeout: 12000
+            });
+            log(`[Support] Mensaje enviado via Resend a ${SUPPORT_EMAIL}`);
+            return res.json({ ok: true, delivered: true, message: `Mensaje enviado directamente a ${SUPPORT_EMAIL}.` });
+        }
+
+        // 2. Envío directo sin configuración via FormSubmit AJAX
+        const fsResp = await httpClient.post(
+            `https://formsubmit.co/ajax/${encodeURIComponent(SUPPORT_EMAIL)}`,
+            {
+                name: record.name,
+                email: cleanEmail || 'noreply@xs-studio.app',
+                _subject: subject,
+                tipo: cleanType,
+                correo_usuario: record.email,
+                mensaje: cleanMessage,
+                _template: 'table',
+                _captcha: 'false'
+            },
+            {
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'Origin': originHeader,
+                    'Referer': `${originHeader}/`
+                },
+                timeout: 12000,
+                validateStatus: () => true
+            }
+        );
+
+        const fsData = fsResp.data || {};
+        const fsMsg = String(fsData.message || '');
+        const isSuccess = fsResp.status >= 200 && fsResp.status < 300 && (fsData.success === true || fsData.success === 'true');
+
+        if (isSuccess) {
+            log(`[Support] Mensaje enviado via FormSubmit a ${SUPPORT_EMAIL}`);
+            return res.json({
+                ok: true,
+                delivered: true,
+                message: `¡Mensaje enviado directamente a ${SUPPORT_EMAIL}!`
+            });
+        }
+
+        if (/activation|activate/i.test(fsMsg)) {
+            log(`[Support] FormSubmit requiere activación en ${SUPPORT_EMAIL}`);
+            return res.json({
+                ok: true,
+                delivered: false,
+                needsActivation: true,
+                message: `Mensaje enviado. Si es la primera vez, confirma el enlace de activación en ${SUPPORT_EMAIL}.`
+            });
+        }
+
+        log(`[Support] FormSubmit respondió ${fsResp.status}: ${fsMsg}`);
+        return res.status(502).json({
+            ok: false,
+            savedLocally: true,
+            error: 'No se pudo enviar por el servicio de correo directo en este momento.'
+        });
+    } catch (err) {
+        log(`[Support] Error enviando correo: ${err.message}`);
+        return res.status(502).json({
+            ok: false,
+            savedLocally: true,
+            error: 'Error de conexión al enviar el correo directo.'
+        });
+    }
 });
 
 // Ruta base para UptimeRobot (evitar que la app se duerma en Render)

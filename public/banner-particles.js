@@ -724,3 +724,156 @@
         init();
     }
 })();
+
+// ===== Estadísticas de Visitas en Tiempo Real & Soporte Directo (Tuerquita) =====
+(() => {
+    const todayEl = document.getElementById('statVisitsToday');
+    const onlineEl = document.getElementById('statVisitsOnline');
+    const totalEl = document.getElementById('statVisitsTotal');
+
+    function formatStatNum(val) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return '--';
+        return n.toLocaleString('es-MX');
+    }
+
+    function renderVisitStats(data) {
+        if (!data || !data.ok) return;
+        if (todayEl) todayEl.textContent = formatStatNum(data.today);
+        if (onlineEl) onlineEl.textContent = formatStatNum(data.online);
+        if (totalEl) totalEl.textContent = formatStatNum(data.total);
+    }
+
+    function initRealtimeVisits() {
+        // Registrar visita actual
+        fetch('/api/visits/hit', { method: 'POST' })
+            .then(r => r.ok ? r.json() : null)
+            .then(renderVisitStats)
+            .catch(() => {});
+
+        // Suscribirse a actualizaciones en tiempo real via SSE
+        if ('EventSource' in window) {
+            try {
+                const es = new EventSource('/api/visits/stream');
+                es.onmessage = (ev) => {
+                    try {
+                        const data = JSON.parse(ev.data);
+                        renderVisitStats(data);
+                    } catch {}
+                };
+                es.onerror = () => {
+                    // EventSource reintenta automáticamente; respaldar con GET si falla inicialmente
+                };
+                window.addEventListener('beforeunload', () => es.close());
+                return;
+            } catch {}
+        }
+
+        // Respaldo si EventSource no está disponible
+        setInterval(() => {
+            fetch('/api/visits')
+                .then(r => r.ok ? r.json() : null)
+                .then(renderVisitStats)
+                .catch(() => {});
+        }, 15000);
+    }
+
+    function initSupportForm() {
+        const form = document.getElementById('supportFeedbackForm');
+        if (!form) return;
+
+        const typeButtons = Array.from(form.querySelectorAll('[data-support-type]'));
+        const senderInput = document.getElementById('supportSenderEmail');
+        const messageInput = document.getElementById('supportMessage');
+        const sendBtn = document.getElementById('supportSendBtn');
+        const statusEl = document.getElementById('supportStatus');
+
+        let selectedType = 'Sugerencia';
+
+        typeButtons.forEach((btn) => {
+            btn.addEventListener('click', () => {
+                selectedType = btn.dataset.supportType || 'Sugerencia';
+                typeButtons.forEach((b) => b.classList.toggle('active', b === btn));
+            });
+        });
+
+        function showStatus(text, isOk, fallbackMailtoUrl) {
+            if (!statusEl) return;
+            statusEl.className = `bcp-support-status ${isOk ? 'is-ok' : 'is-err'}`;
+            statusEl.textContent = text;
+            if (fallbackMailtoUrl) {
+                const br = document.createElement('br');
+                const a = document.createElement('a');
+                a.href = fallbackMailtoUrl;
+                a.textContent = 'Abrir correo alternativo (mailto)';
+                statusEl.appendChild(br);
+                statusEl.appendChild(a);
+            }
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const message = (messageInput?.value || '').trim();
+            const sender = (senderInput?.value || '').trim();
+
+            if (message.length < 5) {
+                showStatus('Por favor escribe al menos 5 caracteres.', false);
+                return;
+            }
+
+            const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender);
+            const payload = {
+                type: selectedType,
+                senderName: isEmail ? '' : sender,
+                senderEmail: isEmail ? sender : '',
+                message
+            };
+
+            const origHtml = sendBtn ? sendBtn.innerHTML : '';
+            if (sendBtn) {
+                sendBtn.disabled = true;
+                sendBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Enviando...</span>';
+            }
+            if (statusEl) statusEl.className = 'bcp-support-status hidden';
+
+            try {
+                const resp = await fetch('/api/support-email', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await resp.json().catch(() => ({}));
+
+                if (resp.ok && data.ok) {
+                    showStatus(data.message || '¡Mensaje enviado a studiosoportexs@gmail.com!', true);
+                    if (messageInput) messageInput.value = '';
+                } else {
+                    const subj = encodeURIComponent(`[X's Studio · ${selectedType}]`);
+                    const body = encodeURIComponent(`${sender ? `De: ${sender}\n\n` : ''}${message}`);
+                    const mailto = `mailto:studiosoportexs@gmail.com?subject=${subj}&body=${body}`;
+                    showStatus(data.error || 'No se pudo enviar directamente.', false, mailto);
+                }
+            } catch {
+                const subj = encodeURIComponent(`[X's Studio · ${selectedType}]`);
+                const body = encodeURIComponent(`${sender ? `De: ${sender}\n\n` : ''}${message}`);
+                const mailto = `mailto:studiosoportexs@gmail.com?subject=${subj}&body=${body}`;
+                showStatus('Error de red al enviar el mensaje.', false, mailto);
+            } finally {
+                if (sendBtn) {
+                    sendBtn.disabled = false;
+                    sendBtn.innerHTML = origHtml;
+                }
+            }
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => {
+            initRealtimeVisits();
+            initSupportForm();
+        });
+    } else {
+        initRealtimeVisits();
+        initSupportForm();
+    }
+})();

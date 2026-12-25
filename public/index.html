@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>X's Studio · Spotify, TikTok, Instagram & Music Downloader</title>
-    <link rel="stylesheet" href="style.css?v=11">
+    <link rel="stylesheet" href="style.css?v=12">
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
 </head>
@@ -109,6 +109,54 @@
                             <i class="fas fa-rotate-left"></i>
                             <span>Restaurar banner por defecto</span>
                         </button>
+
+                        <!-- Apartado: Estadísticas de visitas diarias en tiempo real -->
+                        <div class="bcp-section-divider"></div>
+                        <div class="bcp-section" id="gearVisitsSection">
+                            <div class="bcp-header bcp-header-sub">
+                                <span><i class="fas fa-chart-line"></i> Visitas Diarias</span>
+                                <span class="bcp-live-badge" title="Actualización en tiempo real">
+                                    <span class="bcp-live-dot"></span> EN VIVO
+                                </span>
+                            </div>
+                            <div class="bcp-stats-grid">
+                                <div class="bcp-stat-card">
+                                    <span class="bcp-stat-num" id="statVisitsToday">--</span>
+                                    <span class="bcp-stat-lbl">Hoy</span>
+                                </div>
+                                <div class="bcp-stat-card">
+                                    <span class="bcp-stat-num" id="statVisitsOnline">--</span>
+                                    <span class="bcp-stat-lbl">En línea</span>
+                                </div>
+                                <div class="bcp-stat-card">
+                                    <span class="bcp-stat-num" id="statVisitsTotal">--</span>
+                                    <span class="bcp-stat-lbl">Totales</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Apartado: Sugerencias y dudas directo a studiosoportexs@gmail.com -->
+                        <div class="bcp-section-divider"></div>
+                        <div class="bcp-section" id="gearSupportSection">
+                            <div class="bcp-header bcp-header-sub">
+                                <span><i class="fas fa-paper-plane"></i> Sugerencias y Dudas</span>
+                            </div>
+                            <p class="bcp-support-dest">Directo a <strong>studiosoportexs@gmail.com</strong></p>
+
+                            <form id="supportFeedbackForm" class="bcp-support-form">
+                                <div class="bcp-segmented" role="group" aria-label="Tipo de mensaje">
+                                    <button type="button" class="bcp-seg-btn bcp-type-btn active" data-support-type="Sugerencia">Sugerencia</button>
+                                    <button type="button" class="bcp-seg-btn bcp-type-btn" data-support-type="Duda">Duda</button>
+                                </div>
+                                <input type="text" id="supportSenderEmail" class="bcp-input" maxlength="120" placeholder="Tu correo o nombre (opcional)" aria-label="Tu correo o nombre" />
+                                <textarea id="supportMessage" class="bcp-textarea" rows="3" maxlength="2000" required placeholder="Escribe tu sugerencia o duda aquí..." aria-label="Mensaje para soporte"></textarea>
+                                <button type="submit" id="supportSendBtn" class="bcp-send-btn">
+                                    <i class="fas fa-envelope"></i>
+                                    <span>Enviar mensaje</span>
+                                </button>
+                                <div id="supportStatus" class="bcp-support-status hidden" role="status"></div>
+                            </form>
+                        </div>
                     </div>
                 </div>
             </div>

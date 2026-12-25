@@ -12,6 +12,7 @@ yarn-error.log*
 
 # Archivos temporales y descargas
 temp/
+data/
 *.part
 *.ytdl
 
